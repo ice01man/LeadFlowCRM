@@ -1,0 +1,41 @@
+# LeadFlow CRM · Revoluxia — configuración de Netlify
+# Frontend: public/ servido desde el CDN de Netlify.
+# Backend: la app Express completa corre como Function (netlify/functions/api.mjs).
+
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+  command = "npm ci"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+  # Mongoose y el driver de MongoDB se copian tal cual (no se empaquetan con esbuild).
+  external_node_modules = ["mongoose", "mongodb"]
+
+# Toda la API va a la Function. Mismo dominio = la cookie de sesión (httpOnly, SameSite=Strict) sigue funcionando.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+# Encabezados de seguridad para las páginas estáticas.
+# En Render los ponía helmet desde Express; acá el CDN sirve los HTML, así que se declaran aquí.
+# Mantener sincronizado con la CSP de app.js.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; base-uri 'self'; font-src 'self' https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'self'; img-src 'self' data: https://*.tile.openstreetmap.org; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; script-src-attr 'none'; style-src 'self' https://unpkg.com https://fonts.googleapis.com; connect-src 'self'; upgrade-insecure-requests"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "SAMEORIGIN"
+    Referrer-Policy = "no-referrer"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    Cross-Origin-Opener-Policy = "same-origin"
+
+[[headers]]
+  for = "/fuentes/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
