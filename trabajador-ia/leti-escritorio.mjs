@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 // Techo para el Firefox de la música: si se pasa, se frena o se cierra Firefox, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -45,6 +45,8 @@ function prepararPerfil() {
     'browser.aboutwelcome.enabled': false,
     'datareporting.policy.dataSubmissionPolicyBypassNotification': true,
     'browser.sessionstore.resume_from_crash': false,
+    'browser.sessionstore.max_resumed_crashes': 0,
+    'browser.startup.page': 0,
     'browser.tabs.warnOnClose': false,
     // Más liviano: sin AV1 (esta PC no lo decodifica por hardware), menos procesos y menos memoria.
     'media.av1.enabled': false,
@@ -81,10 +83,25 @@ async function aplicarLimites() {
   log(s.error ? `No pude limitar ${unidad}: ${s.errores || s.error.message}` : `Límites aplicados a ${unidad}: ${LIMITES.join(' ')}`);
 }
 
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+/** Cierra el Firefox de la música y espera a que termine (hasta 15 s). */
+async function cerrarMusica() {
+  if (!(await firefoxAbierto())) return false;
+  await correr('pkill', ['-f', 'leti-musica']);
+  for (let i = 0; i < 30 && await firefoxAbierto(); i += 1) await esperar(500);
+  if (await firefoxAbierto()) { await correr('pkill', ['-9', '-f', 'leti-musica']); await esperar(1000); }
+  return true;
+}
+
+/**
+ * Abre YouTube Music. Siempre queda UNA sola ventana con UNA pestaña: si ya había música,
+ * se cierra antes de abrir la nueva (así nunca suenan dos a la vez).
+ */
 async function abrir(url) {
   if (url !== URL_YTM && !url.startsWith(`${URL_YTM}/`)) throw new Error('Solo se abren direcciones de YouTube Music.');
-  const yaAbierto = await firefoxAbierto();
-  if (!yaAbierto) prepararPerfil();
+  const habia = await cerrarMusica();
+  prepararPerfil();
   // Se abre dentro de un grupo propio con límites; si Firefox (snap) se muda a otro, se limita ese después.
   const args = ['--user', '--scope', '--collect', '--quiet', ...LIMITES.flatMap((l) => ['-p', l]), 'firefox', '--profile', PERFIL, url];
   const hijo = spawn('systemd-run', args, { detached: true, stdio: 'ignore' });
@@ -94,8 +111,10 @@ async function abrir(url) {
     directo.unref();
   });
   hijo.unref();
-  if (!yaAbierto) setTimeout(() => { aplicarLimites().catch((e) => log(`Límites: ${e.message}`)); }, 8000);
-  return yaAbierto;
+  setTimeout(() => { aplicarLimites().catch((e) => log(`Límites: ${e.message}`)); }, 8000);
+  // Se espera a que Firefox esté corriendo antes de atender el próximo pedido.
+  for (let i = 0; i < 40 && !(await firefoxAbierto()); i += 1) await esperar(500);
+  return habia;
 }
 
 async function reproductor(orden) {
@@ -120,8 +139,8 @@ async function volumen(valor) {
 async function ejecutar({ accion, url, titulo, valor } = {}) {
   switch (accion) {
     case 'poner': {
-      const habia = await abrir(url);
-      return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC.${habia ? '' : ' Firefox puede tardar unos segundos en abrir.'}`;
+      await abrir(url);
+      return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC.`;
     }
     case 'abrir': await abrir(url || URL_YTM); return 'Abrí YouTube Music en la PC. Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".';
     case 'pausa': await reproductor('pause'); return 'Pausé la música.';
@@ -129,15 +148,13 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
     case 'siguiente': await reproductor('next'); return 'Paso al siguiente tema.';
     case 'anterior': await reproductor('previous'); return 'Vuelvo al tema anterior.';
     case 'volumen': { const v = await volumen(valor); return v === null ? 'Listo, cambié el volumen.' : `Volumen al ${v}%.`; }
-    case 'cerrar': {
-      const r = await correr('pkill', ['-f', 'leti-musica']);
-      return r.error ? 'No había música abierta.' : 'Cerré YouTube Music en la PC.';
-    }
+    case 'cerrar': return (await cerrarMusica()) ? 'Cerré YouTube Music en la PC.' : 'No había música abierta.';
     default: throw new Error(`Acción no permitida: ${accion}`);
   }
 }
 
 // ---------- servidor en el socket privado ----------
+let fila = Promise.resolve();
 try { fs.unlinkSync(SOCKET); } catch { /* no existía */ }
 const servidor = http.createServer((req, res) => {
   const responder = (codigo, obj) => { res.writeHead(codigo, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -148,7 +165,10 @@ const servidor = http.createServer((req, res) => {
     let datos;
     try { datos = JSON.parse(cuerpo || '{}'); } catch { return responder(400, { error: 'Pedido inválido' }); }
     try {
-      const texto = await ejecutar(datos);
+      // De a un pedido por vez: el siguiente espera a que termine el anterior.
+      const turno = fila.then(() => ejecutar(datos));
+      fila = turno.catch(() => null);
+      const texto = await turno;
       log(`${datos.accion}: ${texto}`);
       responder(200, { texto });
     } catch (e) {
