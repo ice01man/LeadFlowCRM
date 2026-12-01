@@ -121,12 +121,12 @@ function burbuja(m) {
     const disponible = estado.leti.estado === 'disponible';
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-        !disponible ? 'La PC no está conectada: Leti responde apenas vuelva.' : m.accion ? 'Haciéndolo en la PC…' : 'Pensando… en la PC puede tardar hasta un minuto.'));
+        !disponible ? 'La PC no está conectada: Leti responde apenas vuelva.' : m.accion === 'interpretando' ? 'Entendiendo el pedido…' : m.accion ? 'Haciéndolo en la PC…' : 'Pensando… en la PC puede tardar hasta un minuto.'));
   }
   if (m.estado === 'error') {
     const reintentar = el('button', { type: 'button', class: 'secundario chico' }, 'Reintentar');
     reintentar.addEventListener('click', () => conBoton(reintentar, async () => {
-      actual = await api('POST', `/plataforma/leti/conversaciones/${actual.conversacion._id}/reintentar`);
+      actual = await api('POST', `/plataforma/leti/conversaciones/${actual.conversacion._id}/reintentar`, { biblioteca: usoBiblioteca });
       dibujarHilo();
     }));
     return el('div', { class: 'leti-msg leti error' }, el('div', { class: 'leti-quien' }, 'Leti'),
@@ -134,8 +134,11 @@ function burbuja(m) {
   }
   const escuchar = puedeHablar ? el('button', { type: 'button', class: 'enlace leti-escuchar' }, 'Escuchar') : null;
   escuchar?.addEventListener('click', () => leer(m.texto, escuchar));
+  const fuentes = (m.fuentes || []).length
+    ? el('p', { class: 'leti-fuentes' }, 'Fuentes: ', m.fuentes.map((f, i) => [i ? ' · ' : '', el('span', { title: f.materia }, `${f.archivo}${f.pagina ? `, p. ${f.pagina}` : ''}`)]).flat())
+    : null;
   return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null, escuchar),
-    el('div', { class: 'leti-texto' }, textoRico(m.texto)));
+    el('div', { class: 'leti-texto' }, textoRico(m.texto)), fuentes);
 }
 
 function bienvenida() {
@@ -166,6 +169,7 @@ async function refrescar() {
   dibujarHilo();
   // Si está activado "leer las respuestas", Leti habla apenas llega lo que estaba esperando.
   const nueva = (actual.mensajes || []).find((m) => pendientes.has(m._id) && m.estado === 'listo');
+  if (nueva?.accion) api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; estado.frases = e.frases; dibujarAprendido(); }).catch(() => {});
   if (nueva && leerSolo && puedeHablar && !leidos.has(nueva._id)) { leidos.add(nueva._id); leer(nueva.texto); }
 }
 
@@ -190,12 +194,13 @@ formulario.addEventListener('submit', (ev) => {
   const texto = entrada.value.trim();
   if (!texto) return;
   conBoton(enviar, async () => {
-    actual = await api('POST', '/plataforma/leti/mensajes', { conversacionId: actual?.conversacion?._id, texto });
+    actual = await api('POST', '/plataforma/leti/mensajes', { conversacionId: actual?.conversacion?._id, texto, biblioteca: usoBiblioteca });
     entrada.value = '';
     ajustar();
     if (!estado.conversaciones.some((c) => c._id === actual.conversacion._id)) estado.conversaciones.unshift(actual.conversacion);
     history.replaceState(null, '', `/leti?c=${actual.conversacion._id}`);
     dibujarHilo();
+    if (actual.mensajes.at(-1)?.accion === 'recuerdo') api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; dibujarAprendido(); }).catch(() => {});
   });
 });
 
@@ -204,6 +209,48 @@ verConv.addEventListener('click', () => {
   const abierto = panelConv.classList.toggle('abierto');
   verConv.setAttribute('aria-expanded', String(abierto));
 });
+
+// Biblioteca: qué materia usar para responder (se guarda en este dispositivo).
+let usoBiblioteca = 'auto';
+try { usoBiblioteca = localStorage.getItem('leti-biblioteca') || 'auto'; } catch { /* sin almacenamiento */ }
+const selectorBiblioteca = el('select', { id: 'leti-biblioteca' });
+const estadoBiblioteca = el('p', { class: 'suave chico-texto' });
+function dibujarBiblioteca() {
+  const b = estado.biblioteca;
+  const materias = b?.materias || [];
+  if (usoBiblioteca !== 'auto' && usoBiblioteca !== 'no' && !materias.some((m) => m.nombre === usoBiblioteca)) usoBiblioteca = 'auto';
+  poner(vaciar(selectorBiblioteca),
+    el('option', { value: 'auto', selected: usoBiblioteca === 'auto' }, 'Buscar en toda la biblioteca'),
+    materias.map((m) => el('option', { value: m.nombre, selected: usoBiblioteca === m.nombre }, `Solo ${m.nombre} (${m.documentos})`)),
+    el('option', { value: 'no', selected: usoBiblioteca === 'no' }, 'No usar la biblioteca'));
+  estadoBiblioteca.textContent = !b ? 'La PC todavía no informó su biblioteca (actualizá el trabajador).'
+    : !b.documentos ? 'Vacía: copiá PDFs a la carpeta Biblioteca de la PC, una subcarpeta por materia.'
+      : `${b.documentos} documento${b.documentos === 1 ? '' : 's'} en ${materias.length} materia${materias.length === 1 ? '' : 's'}${b.indexando ? ' · indexando…' : ''}${b.conError ? ` · ${b.conError} sin texto para buscar` : ''}.`;
+}
+selectorBiblioteca.addEventListener('change', () => {
+  usoBiblioteca = selectorBiblioteca.value;
+  try { localStorage.setItem('leti-biblioteca', usoBiblioteca); } catch { /* sin almacenamiento */ }
+});
+
+// Lo que Leti aprendió: recuerdos ("acordate que…") y frases de música. Se ven y se borran acá.
+const listaRecuerdos = el('ul', { class: 'leti-aprendido' });
+const listaFrases = el('ul', { class: 'leti-aprendido' });
+const describirPedido = (p = {}) => ({ poner: `poner ${p.consulta || ''}`.trim(), abrir: 'abrir YouTube Music', pausa: 'pausar', seguir: 'seguir', siguiente: 'siguiente tema', anterior: 'tema anterior', volumen: `volumen ${p.valor ?? ''}`.trim(), cerrar: 'cerrar la música' }[p.accion] || p.accion);
+function itemBorrable(texto, tipo, id) {
+  const b = el('button', { type: 'button', class: 'enlace leti-borrar', 'aria-label': `Borrar: ${texto}` }, 'Borrar');
+  b.addEventListener('click', () => conBoton(b, async () => {
+    await api('DELETE', `/plataforma/leti/${tipo}/${id}`);
+    estado[tipo] = estado[tipo].filter((x) => x._id !== id);
+    dibujarAprendido();
+  }));
+  return el('li', {}, el('span', {}, texto), b);
+}
+function dibujarAprendido() {
+  poner(vaciar(listaRecuerdos), estado.recuerdos?.length ? estado.recuerdos.map((r) => itemBorrable(r.texto, 'recuerdos', r._id))
+    : el('li', { class: 'suave' }, 'Nada todavía. Decile "acordate que…".'));
+  poner(vaciar(listaFrases), estado.frases?.length ? estado.frases.map((f) => itemBorrable(`"${f.ejemplo}" → ${describirPedido(f.pedido)}`, 'frases', f._id))
+    : el('li', { class: 'suave' }, 'Ninguna todavía. Se aprenden solas cuando le pedís música con tus palabras.'));
+}
 
 // Personalidad: indicaciones propias que Leti tiene en cuenta siempre.
 const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
@@ -250,6 +297,11 @@ casillaLeer.addEventListener('change', () => {
   if (!leerSolo && puedeHablar) speechSynthesis.cancel();
 });
 poner(panelConv, listaConv,
+  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Biblioteca'),
+    el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en'), selectorBiblioteca, estadoBiblioteca),
+  el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Lo que Leti sabe de vos'),
+    el('p', { class: 'suave chico-texto' }, 'Lo que le pediste que recuerde:'), listaRecuerdos,
+    el('p', { class: 'suave chico-texto' }, 'Frases de música que aprendió:'), listaFrases),
   el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Personalidad de Leti'),
     el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
@@ -266,7 +318,9 @@ poner(app,
   el('div', { class: 'leti-pantalla' }, panelConv, el('section', { class: 'leti-chat' }, hilo, formulario)));
 
 dibujarEstado();
+dibujarBiblioteca();
+dibujarAprendido();
 await abrir(parametro('c'));
 setInterval(async () => {
-  try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); } catch { /* sin red: se vuelve a intentar */ }
+  try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); dibujarBiblioteca(); dibujarAprendido(); } catch { /* sin red: se vuelve a intentar */ }
 }, 30e3);

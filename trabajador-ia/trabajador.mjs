@@ -15,8 +15,9 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crearBiblioteca } from './biblioteca.mjs';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -34,6 +35,9 @@ const CONF = {
   modelo: process.env.OLLAMA_MODELO || '',
 };
 const unaVez = process.argv.includes('--una-vez');
+// Biblioteca de Leti: PDF, TXT y MD por materia en la carpeta compartida; índice SQLite junto al trabajador.
+const BIBLIOTECA_DIR = process.env.BIBLIOTECA_DIR || '/srv/compartido/Biblioteca';
+const BIBLIOTECA_DB = process.env.BIBLIOTECA_DB || path.join(carpeta, 'biblioteca.db');
 
 const log = (...m) => console.log(new Date().toISOString(), ...m);
 const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -64,7 +68,8 @@ function recursos() {
   } catch { /* no es Linux */ }
   return r;
 }
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos() });
+const biblioteca = crearBiblioteca({ carpeta: BIBLIOTECA_DIR, archivoDb: BIBLIOTECA_DB, log });
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen() });
 
 async function ollamaDisponible() {
   try {
@@ -103,8 +108,30 @@ async function redactar({ sistema, usuario, maxTokens }) {
     .trim();
 }
 
-/** Respuesta de Leti: conversación completa (instrucciones + historial). */
-async function responderLeti({ sistema, mensajes, maxTokens }) {
+/**
+ * Respuesta de Leti: instrucciones + historial. Si la pregunta tiene que ver con algo de la biblioteca,
+ * se suman los fragmentos encontrados (con archivo y página) y se devuelven como fuentes.
+ * Con "formato", el modelo está obligado a responder JSON con ese esquema (para interpretar pedidos).
+ */
+async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '' }) {
+  let instrucciones = sistema || '';
+  let fuentes = [];
+  let historial = Array.isArray(mensajes) ? [...mensajes] : [];
+  if (!formato && modoBiblio !== 'no' && pregunta) {
+    let encontrados = [];
+    try { encontrados = biblioteca.buscar(pregunta, modoBiblio === 'auto' ? null : modoBiblio); } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
+    if (encontrados.length) {
+      instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
+        encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
+      fuentes = encontrados.map((f) => ({ archivo: f.archivo, materia: f.materia, pagina: f.pagina }));
+      // Lugar para los fragmentos: se acorta el historial si hace falta.
+      let total = historial.reduce((n, m) => n + String(m.content || '').length, 0);
+      while (historial.length > 1 && total > 6000) total -= String(historial.shift().content || '').length;
+      while (historial.length && historial[0].role !== 'user') historial.shift();
+    } else if (modoBiblio !== 'auto') {
+      instrucciones += `\n\nNo encontraste nada sobre esto en la biblioteca de ${modoBiblio}: decilo al principio y respondé con lo que sabés en general.`;
+    }
+  }
   const r = await fetch(`${CONF.ollama}/api/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -112,14 +139,15 @@ async function responderLeti({ sistema, mensajes, maxTokens }) {
       model: CONF.modelo,
       stream: false,
       keep_alive: -1, // el modelo queda cargado: no se relee del disco en cada mensaje
-      messages: [{ role: 'system', content: sistema || '' }, ...(Array.isArray(mensajes) ? mensajes : [])],
-      options: { temperature: 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
+      messages: [{ role: 'system', content: instrucciones }, ...historial],
+      ...(formato ? { format: formato } : {}),
+      options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
     }),
     signal: AbortSignal.timeout(5 * 60e3),
   });
   if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
   const j = await r.json();
-  return String(j.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  return { texto: String(j.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim(), fuentes };
 }
 
 /**
@@ -152,13 +180,15 @@ async function resolver(t) {
   try {
     const inicio = Date.now();
     let texto;
+    let fuentes = [];
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
-    else if (t.tipo === 'leti_chat') texto = await responderLeti(t.entrada || {});
+    else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
-    await leadflow(`/trabajos/${t.id}`, { texto });
-    log(`${t.tipo === 'leti_chat' ? 'Leti respondió' : t.tipo === 'pc_accion' ? `Acción "${t.entrada?.accion}" hecha:` : 'Trabajo'} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
+    await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
+    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:` }[t.tipo] || 'Trabajo';
+    log(`${que} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
   } catch (e) {
     ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar
     log(`Trabajo ${t.id} con error: ${e.message}`);
@@ -194,8 +224,8 @@ async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
-    if (!ollama && t.tipo === 'leti_chat') { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
-    log(t.tipo === 'pc_accion' ? `Acción para la PC: ${t.entrada?.accion}.` : 'Mensaje para Leti.');
+    if (!ollama && t.tipo !== 'pc_accion') { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.' }[t.tipo] || 'Mensaje para Leti.');
     await resolver(t);
   }
 }
@@ -232,6 +262,9 @@ log(`Trabajador de IA ${VERSION} · LeadFlow: ${CONF.leadflow} · Ollama: ${CONF
 if (unaVez) {
   try {
     await ciclo();
+    await biblioteca.revisar();
+    const b = biblioteca.resumen();
+    log(`Biblioteca (${BIBLIOTECA_DIR}): ${b.documentos} documento/s en ${b.materias.length} materia/s${b.conError ? `, ${b.conError} con problemas` : ''}.`);
     log('Escuchando a Leti (hasta 25 s)…');
     await escucha();
     log('Escucha de Leti OK.');
@@ -240,6 +273,10 @@ if (unaVez) {
 }
 
 escucharLeti(); // corre en paralelo, todo el día
+// La biblioteca se revisa al arrancar y cada 10 minutos (indexa lo nuevo, quita lo borrado).
+const revisarBiblioteca = () => biblioteca.revisar().catch((e) => log(`Biblioteca: ${e.message}`));
+setTimeout(revisarBiblioteca, 15e3);
+setInterval(revisarBiblioteca, 10 * 60e3);
 for (;;) {
   if (enHorario()) {
     try { await ciclo(); } catch (e) { log(`Error: ${e.message}`); }

@@ -79,9 +79,13 @@ export async function iniciarStore() {
     db.plataforma.diagnosticos = repoMongo(Diagnostico);
     const LetiConversacion = (await import('../models/LetiConversacion.js')).default;
     const LetiMensaje = (await import('../models/LetiMensaje.js')).default;
-    await Promise.all([LetiConversacion.init(), LetiMensaje.init()]);
+    const LetiRecuerdo = (await import('../models/LetiRecuerdo.js')).default;
+    const LetiFrase = (await import('../models/LetiFrase.js')).default;
+    await Promise.all([LetiConversacion.init(), LetiMensaje.init(), LetiRecuerdo.init(), LetiFrase.init()]);
     db.plataforma.letiConversaciones = repoMongo(LetiConversacion);
     db.plataforma.letiMensajes = repoMongo(LetiMensaje);
+    db.plataforma.letiRecuerdos = repoMongo(LetiRecuerdo);
+    db.plataforma.letiFrases = repoMongo(LetiFrase);
   } else {
     db.plataforma.organizaciones = repoMemoria({ unique: ['nombre'], defaults: { cuit: '', verticalCodigo: '', plan: 'prueba', llmActivo: true, activa: true } });
     db.plataforma.usuarios = repoMemoria({ unique: ['email'], defaults: { telefono: '', activo: true, organizacionId: null } });
@@ -90,7 +94,9 @@ export async function iniciarStore() {
     db.plataforma.nodosIA = repoMemoria({ unique: ['codigo'], defaults: { nombre: 'PC de IA', activo: true, claveHash: '', claveCreada: null, horaInicio: 6, horaFin: 20, cadaMinutos: 10, ultimoLatido: null, info: {}, ultimaEscucha: null, leti: {} } });
     db.plataforma.trabajosIA = repoMemoria({ defaults: { organizacionId: null, entrada: {}, ref: {}, estado: 'pendiente', intentos: 0, tomadoEn: null, terminadoEn: null, resultado: '', error: '' } });
     db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null } });
-    db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', accion: '', error: '', segundos: null } });
+    db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', accion: '', fuentes: [], error: '', segundos: null } });
+    db.plataforma.letiRecuerdos = repoMemoria({ defaults: {} });
+    db.plataforma.letiFrases = repoMemoria({ defaults: { ejemplo: '', pedido: {}, usos: 1, ultimoUso: null } });
     db._negocio.acciones = repoMemoria({ defaults: { motivo: '', prioridad: 0, entidad: {}, propuesta: {}, editada: false, automatica: false, estado: 'pendiente', motivoRechazo: '', resultado: null, resueltaPor: '', resueltaEn: null, eventos: [] } });
     db._negocio.empresas = repoMemoria({ defaults: { cuit: '', segmento: '', direccion: '', municipio: '', localidad: '', telefono: '', sitioWeb: '', notas: '', busqueda: '', activa: true } });
     db._negocio.contactos = repoMemoria({ defaults: { empresaId: null, empresaNombre: '', owner: null, apellido: '', email: '', telefono: '', telefonoNormalizado: '', cargo: '', segmento: '', direccion: '', municipio: '', localidad: '', lifecycleStage: 'lead', etiquetas: [], notas: '', origen: 'manual', scoreBANT: 0, scoreIA: 0, scoreChurn: 0, fechaUltimaInteraccion: null, fechaUltimaCompra: null, busqueda: '', activo: true } });

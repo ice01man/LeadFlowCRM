@@ -11,7 +11,8 @@ const mensajeSchema = new Schema({
   texto: { type: String, default: '' },
   estado: { type: String, enum: ESTADOS_MENSAJE, default: 'listo' },
   trabajoId: { type: String, default: '' },
-  accion: { type: String, default: '' },              // si es un pedido a la PC (música): qué acción
+  accion: { type: String, default: '' },
+  fuentes: { type: [Schema.Types.Mixed], default: [] }, // fragmentos de la biblioteca que usó: { archivo, materia, pagina }              // si es un pedido a la PC (música): qué acción
   error: { type: String, default: '' },
   segundos: { type: Number, default: null },        // cuánto tardó la PC en responder
 }, { timestamps: true, minimize: false });

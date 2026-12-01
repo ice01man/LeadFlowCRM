@@ -1,0 +1,205 @@
+// Biblioteca de Leti en la PC (LeadFlow · Revoluxia).
+//
+// Indexa los PDF, TXT y MD de la carpeta Biblioteca (una subcarpeta por materia) en una base SQLite
+// con búsqueda de texto completo (FTS5, sin distinguir acentos). Cuando Leti recibe una pregunta,
+// busca acá los fragmentos que sirven y se los pasa al modelo, con archivo y página para citarlos.
+// Los documentos nunca salen de la PC: a LeadFlow solo viaja un resumen (materias y cantidades).
+//
+// Requisitos: Node 22.13+ (trae SQLite) y pdftotext (sudo apt install poppler-utils).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+
+const EXTENSIONES = new Set(['.pdf', '.txt', '.md']);
+const TAM_FRAGMENTO = 1100;   // caracteres por fragmento
+const SOLAPE = 150;           // repetición entre fragmentos para no cortar ideas
+const MAX_RESULTADOS = 4;
+const VACIAS = new Set(('a al algo algun alguna algunos ante antes aqui asi aun cada como con contra cual cuales cuando de del desde donde dos el ella ellas ellos en entre era es esa ese eso esta estan este esto fue ha hay la las le les lo los mas me mi mis muy ni no nos o otra otro para pero poco por porque que quien se ser si sin sobre son su sus tambien tan te tiene todo toda tu tus un una uno unos y ya yo '
+  + 'explicame explica decime contame quiero saber necesito ayudame ayuda podes puedes hace hacer sirve significa queres como cual cuales cuanto cuanta').split(/\s+/));
+
+const sinAcentos = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
+  let db = null;
+  let indexando = false;
+  let ultimoError = '';
+
+  function abrir() {
+    if (db) return db;
+    fs.mkdirSync(path.dirname(archivoDb), { recursive: true });
+    db = new DatabaseSync(archivoDb);
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS documentos (
+        id INTEGER PRIMARY KEY, ruta TEXT UNIQUE NOT NULL, materia TEXT NOT NULL, archivo TEXT NOT NULL,
+        tam INTEGER NOT NULL, mtime REAL NOT NULL, paginas INTEGER DEFAULT 0, fragmentos INTEGER DEFAULT 0,
+        indexado TEXT, error TEXT DEFAULT ''
+      );
+      CREATE VIRTUAL TABLE IF NOT EXISTS fragmentos USING fts5(
+        texto, materia UNINDEXED, archivo UNINDEXED, pagina UNINDEXED, doc_id UNINDEXED,
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+    `);
+    return db;
+  }
+
+  /** Recorre la carpeta: materia = primera subcarpeta (o "General" si el archivo está suelto). */
+  function listarArchivos() {
+    const encontrados = [];
+    if (!fs.existsSync(carpeta)) return encontrados;
+    const recorrer = (dir, materia, nivel) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.name.startsWith('.')) continue;
+        const ruta = path.join(dir, e.name);
+        if (e.isDirectory() && nivel < 4) recorrer(ruta, materia || e.name, nivel + 1);
+        else if (e.isFile() && EXTENSIONES.has(path.extname(e.name).toLowerCase())) {
+          const st = fs.statSync(ruta);
+          encontrados.push({ ruta, materia: materia || 'General', archivo: e.name, tam: st.size, mtime: st.mtimeMs });
+        }
+      }
+    };
+    recorrer(carpeta, '', 0);
+    return encontrados;
+  }
+
+  /** Texto por página. PDF: pdftotext separa las páginas con un salto de página. */
+  function extraer(ruta) {
+    const ext = path.extname(ruta).toLowerCase();
+    if (ext !== '.pdf') {
+      const texto = fs.readFileSync(ruta, 'utf8');
+      // Archivos de texto: "páginas" de ~3000 caracteres para poder citar una ubicación.
+      const paginas = [];
+      for (let i = 0; i < texto.length; i += 3000) paginas.push(texto.slice(i, i + 3000));
+      return Promise.resolve(paginas);
+    }
+    return new Promise((ok, mal) => {
+      execFile('pdftotext', ['-enc', 'UTF-8', ruta, '-'], { maxBuffer: 200 * 2 ** 20, timeout: 5 * 60e3 }, (error, stdout) => {
+        if (error) return mal(new Error(error.code === 'ENOENT' ? 'Falta pdftotext (sudo apt install poppler-utils)' : `No se pudo leer el PDF: ${error.message.split('\n')[0]}`));
+        const paginas = String(stdout).split('\f');
+        if (paginas.length > 1 && !paginas.at(-1).trim()) paginas.pop();
+        ok(paginas);
+      });
+    });
+  }
+
+  function trocear(texto) {
+    const limpio = texto.replace(/-\n(?=\p{Ll})/gu, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    if (limpio.length < 40) return [];
+    const partes = [];
+    for (let i = 0; i < limpio.length; i += TAM_FRAGMENTO - SOLAPE) {
+      let fin = Math.min(limpio.length, i + TAM_FRAGMENTO);
+      if (fin < limpio.length) { const corte = limpio.lastIndexOf(' ', fin); if (corte > i + TAM_FRAGMENTO * 0.6) fin = corte; }
+      partes.push(limpio.slice(i, fin).trim());
+      if (fin >= limpio.length) break;
+    }
+    return partes;
+  }
+
+  async function indexarDocumento(d) {
+    const base = abrir();
+    let paginas;
+    try { paginas = await extraer(d.ruta); } catch (e) {
+      base.prepare('INSERT INTO documentos (ruta, materia, archivo, tam, mtime, error, indexado) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(ruta) DO UPDATE SET materia=excluded.materia, archivo=excluded.archivo, tam=excluded.tam, mtime=excluded.mtime, error=excluded.error, indexado=excluded.indexado')
+        .run(d.ruta, d.materia, d.archivo, d.tam, d.mtime, e.message.slice(0, 200), new Date().toISOString());
+      log(`Biblioteca: ${d.archivo}: ${e.message}`);
+      return;
+    }
+    base.exec('BEGIN');
+    try {
+      const previo = base.prepare('SELECT id FROM documentos WHERE ruta = ?').get(d.ruta);
+      if (previo) base.prepare('DELETE FROM fragmentos WHERE doc_id = ?').run(previo.id);
+      base.prepare('INSERT INTO documentos (ruta, materia, archivo, tam, mtime) VALUES (?, ?, ?, ?, ?) ON CONFLICT(ruta) DO UPDATE SET materia=excluded.materia, archivo=excluded.archivo, tam=excluded.tam, mtime=excluded.mtime')
+        .run(d.ruta, d.materia, d.archivo, d.tam, d.mtime);
+      const { id } = base.prepare('SELECT id FROM documentos WHERE ruta = ?').get(d.ruta);
+      const insertar = base.prepare('INSERT INTO fragmentos (texto, materia, archivo, pagina, doc_id) VALUES (?, ?, ?, ?, ?)');
+      let total = 0;
+      paginas.forEach((p, i) => { for (const f of trocear(p)) { insertar.run(f, d.materia, d.archivo, i + 1, id); total += 1; } });
+      const error = total ? '' : 'No tiene texto para buscar (¿es un PDF escaneado?)';
+      base.prepare('UPDATE documentos SET paginas = ?, fragmentos = ?, indexado = ?, error = ? WHERE id = ?').run(paginas.length, total, new Date().toISOString(), error, id);
+      base.exec('COMMIT');
+      log(`Biblioteca: ${d.materia} / ${d.archivo}: ${paginas.length} páginas, ${total} fragmentos.${error ? ` ${error}` : ''}`);
+    } catch (e) {
+      base.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** Revisa la carpeta: indexa lo nuevo o modificado y saca lo que se borró. */
+  async function revisar() {
+    if (indexando) return;
+    indexando = true;
+    try {
+      const base = abrir();
+      const archivos = listarArchivos();
+      const conocidos = new Map(base.prepare('SELECT id, ruta, tam, mtime FROM documentos').all().map((r) => [r.ruta, r]));
+      for (const d of archivos) {
+        const k = conocidos.get(d.ruta);
+        conocidos.delete(d.ruta);
+        if (k && k.tam === d.tam && Math.abs(k.mtime - d.mtime) < 1) continue;
+        await indexarDocumento(d);
+        await new Promise((ok) => setImmediate(ok)); // deja respirar a la escucha de Leti
+      }
+      for (const viejo of conocidos.values()) {
+        base.prepare('DELETE FROM fragmentos WHERE doc_id = ?').run(viejo.id);
+        base.prepare('DELETE FROM documentos WHERE id = ?').run(viejo.id);
+        log(`Biblioteca: se quitó ${path.basename(viejo.ruta)}.`);
+      }
+      ultimoError = '';
+    } catch (e) {
+      ultimoError = e.message;
+      log(`Biblioteca: error al revisar la carpeta: ${e.message}`);
+    } finally {
+      indexando = false;
+    }
+  }
+
+  /** Arma la consulta FTS5 con las palabras importantes de la pregunta. */
+  function terminos(pregunta) {
+    const palabras = sinAcentos(String(pregunta).toLowerCase()).split(/[^a-z0-9ñ]+/)
+      .filter((p) => p.length >= 3 && !VACIAS.has(p));
+    return [...new Set(palabras)].slice(0, 10);
+  }
+
+  /**
+   * Busca fragmentos para una pregunta. Solo devuelve los que comparten al menos dos palabras
+   * importantes con la pregunta (o la única, si tiene una), para no meter ruido en la respuesta.
+   */
+  function buscar(pregunta, materia = null) {
+    const t = terminos(pregunta);
+    if (!t.length) return [];
+    const base = abrir();
+    const consulta = t.map((p) => `"${p}"*`).join(' OR ');
+    const filas = base.prepare(`SELECT texto, materia, archivo, pagina, bm25(fragmentos) AS puntaje FROM fragmentos WHERE fragmentos MATCH ? ${materia ? 'AND materia = ?' : ''} ORDER BY puntaje LIMIT 20`)
+      .all(...(materia ? [consulta, materia] : [consulta]));
+    const minimo = Math.min(2, t.length);
+    const elegidos = [];
+    const vistos = new Set();
+    for (const f of filas) {
+      const normal = sinAcentos(f.texto.toLowerCase());
+      const coinciden = t.filter((p) => normal.includes(p)).length;
+      const clave = `${f.archivo}#${f.pagina}`;
+      if (coinciden < minimo || vistos.has(clave)) continue;
+      vistos.add(clave);
+      elegidos.push({ texto: f.texto, materia: f.materia, archivo: f.archivo, pagina: Number(f.pagina) });
+      if (elegidos.length >= MAX_RESULTADOS) break;
+    }
+    return elegidos;
+  }
+
+  /** Resumen sin contenido, para mostrar en LeadFlow. */
+  function resumen() {
+    try {
+      const base = abrir();
+      const materias = base.prepare('SELECT materia AS nombre, COUNT(*) AS documentos FROM documentos GROUP BY materia ORDER BY materia').all()
+        .map((m) => ({ nombre: m.nombre, documentos: Number(m.documentos) }));
+      const totales = base.prepare("SELECT COUNT(*) AS d, COALESCE(SUM(fragmentos), 0) AS f, SUM(CASE WHEN error <> '' THEN 1 ELSE 0 END) AS e FROM documentos").get();
+      return { documentos: Number(totales.d), fragmentos: Number(totales.f), conError: Number(totales.e || 0), indexando, materias };
+    } catch {
+      return { documentos: 0, fragmentos: 0, conError: 0, indexando, materias: [] };
+    }
+  }
+
+  return { revisar, buscar, resumen, error: () => ultimoError };
+}

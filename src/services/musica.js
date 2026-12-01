@@ -17,7 +17,7 @@ const sinAcentos = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '');
 export function interpretar(textoOriginal = '') {
   let original = String(textoOriginal).trim().replace(/[.!¡¿?]+$/g, '').trim();
   // Muletillas al principio: "perfecto, poné…", "dale Leti, pausá", "che, ¿me ponés…?"
-  const MULETILLAS = /^(?:(?:leti|perfecto|dale|ok|okey|okay|bueno|bien|genial|listo|che|hola|ahora|entonces|y|porfa|por\s+favor|gracias)[\s,.:;!¡¿?]+)+/i;
+  const MULETILLAS = /^(?:(?:let[iyí]|perfecto|dale|ok|okey|okay|bueno|bien|genial|listo|che|hola|ahora|entonces|y|porfa|por\s+favor|gracias)[\s,.:;!¡¿?]+)+/i;
   original = original.replace(MULETILLAS, '').replace(/^¿\s*/, '');
   // "me ponés…", "podés poner…", "¿me podrías poner…?"
   original = original.replace(/^(?:me\s+)?(?:pod[eé]s|podr[ií]as|puedes|podrías)\s+(?:me\s+)?/i, '').replace(/^me\s+(?=pon|pas|tir|reproduc)/i, '');
@@ -30,11 +30,11 @@ export function interpretar(textoOriginal = '') {
   if (/^(?:baja|bajame|bajale|bajar)\s+(?:el\s+|un\s+poco\s+(?:el\s+)?)?(?:volumen|la\s+musica)/.test(t) || /^mas\s+(?:bajo|despacio)$/.test(t)) return { accion: 'volumen', valor: '-10' };
 
   if (/^(?:pausa|pausala|pausar|pausa(?:r)?\s+(?:la\s+musica|el\s+tema)|para(?:r)?\s+(?:la\s+musica|el\s+tema|un\s+poco)|frena(?:r)?\s+(?:la\s+musica|el\s+tema)|detene(?:r)?(?:\s+la\s+musica)?|stop)$/.test(t)) return { accion: 'pausa' };
-  if (/^(?:segui|seguila|seguir|reanuda|reanudala|reanudar|dale\s+play|play|reproduci|reproducir|reproducila|volve\s+a\s+poner(?:la)?|continua|continuar)(?:\s+(?:la\s+musica|el\s+tema))?$/.test(t)) return { accion: 'seguir' };
+  if (/^(?:segui|sigue|seguila|seguir|reanuda|reanudala|reanudar|dale\s+play|play|reproduci|reproducir|reproducila|volve\s+a\s+poner(?:la)?|continua|continuar)(?:\s+(?:la\s+musica|el\s+tema))?$/.test(t)) return { accion: 'seguir' };
   if (/^(?:siguiente|el\s+siguiente|otro\s+tema|otra\s+cancion|saltea|salteala|saltear|salta|saltar|pasa(?:r)?(?:\s+al\s+siguiente|\s+de\s+tema|\s+el\s+tema)?|proximo\s+tema|proxima)$/.test(t)) return { accion: 'siguiente' };
   if (/^(?:anterior|el\s+anterior|tema\s+anterior|volve(?:r)?\s+al\s+anterior|la\s+anterior)$/.test(t)) return { accion: 'anterior' };
-  if (/^(?:cerra|cerrar|apaga|apagar|corta|cortar|quita|saca)\s+(?:la\s+musica|youtube(?:\s+music)?|el\s+reproductor)$/.test(t)) return { accion: 'cerrar' };
-  if (/^(?:abri|abrime|abrir)\s+youtube(?:\s+music)?$/.test(t)) return { accion: 'abrir' };
+  if (/^(?:cerra|cierra|cerrar|apaga|apagar|corta|cortar|quita|quitar|saca|sacar)\s+(?:la\s+musica|youtube(?:\s+music)?|el\s+reproductor)$/.test(t)) return { accion: 'cerrar' };
+  if (/^(?:abri|abre|abrime|abrir)\s+youtube(?:\s+music)?$/.test(t)) return { accion: 'abrir' };
 
   // "poné Soda Stereo", "poner música de Cerati", "quiero escuchar jazz", "reproducí música de los 80"
   const poner = /^(?:pone(?:me|te|r|s)?|pon(?:me)?|reproduci(?:r)?|reproduce|tirame|pasame|quiero\s+(?:escuchar|oir)|escuchar|escuchemos|toca(?:r)?)\s+(.*)$/.exec(t);
@@ -47,24 +47,80 @@ export function interpretar(textoOriginal = '') {
       .replace(/\s+(?:en\s+(?:la\s+pc|youtube(?:\s+music)?)|por\s+favor|porfa)$/i, '')
       .trim();
     if (!resto || /^(?:m[uú]sica|algo|cualquier\s+cosa|lo\s+que\s+quieras)$/i.test(resto)) return { accion: 'abrir' };
+    // "poné el video de X": se busca el videoclip. Si no, siempre la versión canción (sin video).
+    const video = /^(?:el\s+|un\s+)?(?:video(?:clip)?|clip)(?:\s+(?:de\s+la|del|de))?\s+/i.exec(resto);
+    if (video) return { accion: 'poner', consulta: resto.slice(video[0].length).slice(0, 100), video: true };
     return { accion: 'poner', consulta: resto.slice(0, 100) };
   }
   return null;
 }
 
-/**
- * Mensaje corto que habla de música pero no se entendió como pedido: lo responde el sistema
- * (no la IA, que podría "simular" que puso música).
- */
-export function pareceMusica(texto = '') {
-  const t = sinAcentos(String(texto).toLowerCase());
-  return t.split(/\s+/).filter(Boolean).length <= 6 && /\b(?:musica|cancion|canciones|volumen|youtube|reproduc\w*|pausa\w*|playlist|soda|cerati)\b/.test(t);
+/** Normaliza una frase para recordarla: minúsculas, sin acentos, sin signos ni muletillas. */
+export function normalizarFrase(texto = '') {
+  return sinAcentos(String(texto).toLowerCase())
+    .replace(/[^a-z0-9ñ\s]/g, ' ')
+    .replace(/^\s*(?:(?:let[iy]|perfecto|dale|ok|okey|bueno|bien|che|hola|porfa|por favor)\s+)+/, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 
-export const AYUDA_MUSICA = 'Para la música pedímelo empezando por lo que querés que haga, por ejemplo: "poné Soda Stereo", "pausá", "seguí", "siguiente", "subí el volumen" o "cerrá la música".';
+const PISTAS_MUSICA = /\b(?:music\w*|tema|temas|cancion\w*|volumen|fuerte|despacio|youtube|play|pausa\w*|escuch\w*|pon[e]\w*|pongas|pone|ponete|mand[a]\w*|tirate|otro|otra|siguiente|anterior|artista|banda|disco|album|playlist|radio|rock|jazz|blues|cumbia|tango|folklore|reggaeton|pop|electronica|clasica|cuarteto|trap|enganchado\w*|cerati|soda|para\s+concentrarme|para\s+trabajar|ruido)\b/;
+
+/**
+ * ¿Vale la pena preguntarle al modelo si esto es un pedido de música? Solo mensajes cortos que
+ * tienen pistas de música, o cualquier mensaje corto si se estaba usando la música hace poco.
+ */
+export function podriaSerAccion(texto = '', musicaReciente = false) {
+  const t = sinAcentos(String(texto).toLowerCase());
+  const palabras = t.split(/\s+/).filter(Boolean).length;
+  if (palabras > 14) return false;
+  return PISTAS_MUSICA.test(t) || (musicaReciente && palabras <= 8);
+}
+
+/** Formato que el modelo está obligado a respetar (Ollama "format"): solo acciones de la lista. */
+export const ESQUEMA_INTENCION = {
+  type: 'object',
+  properties: {
+    accion: { type: 'string', enum: [...ACCIONES, 'ninguna'] },
+    consulta: { type: 'string' },
+    volumen: { type: 'string' },
+  },
+  required: ['accion'],
+};
+
+export function instruccionesIntencion(musicaReciente) {
+  return [
+    'Clasificás el ÚLTIMO mensaje del usuario en UNA acción de música, o "ninguna". Respondés solo el JSON pedido.',
+    'Acciones:',
+    '- poner: quiere escuchar algo. "consulta" = qué buscar en YouTube Music, en pocas palabras (artista, tema, género o ambiente; ej. "música para concentrarse", "rock nacional", "Charly García").',
+    '- abrir: quiere abrir YouTube Music sin decir qué.',
+    '- pausa / seguir / siguiente / anterior / cerrar: controlar lo que suena.',
+    '- volumen: "volumen" = "+10" para subir, "-10" para bajar, o un número de 0 a 100.',
+    '- ninguna: cualquier otra cosa (preguntas, charla, pedidos que no son de música).',
+    musicaReciente ? 'Ahora mismo está sonando música en la PC: frases como "otro", "más fuerte", "ese no" se refieren a la música.' : 'No está sonando música ahora.',
+    'Si dudás, elegí "ninguna".',
+  ].join('\n');
+}
+
+/** Convierte la respuesta del modelo en un pedido válido, o null si es "ninguna" o no sirve. */
+export function validarIntencion(json) {
+  let j;
+  try { j = typeof json === 'string' ? JSON.parse(json) : json; } catch { return null; }
+  if (!j || !ACCIONES.includes(j.accion)) return null;
+  if (j.accion === 'poner') {
+    const consulta = String(j.consulta || '').trim().slice(0, 100);
+    return consulta ? { accion: 'poner', consulta } : { accion: 'abrir' };
+  }
+  if (j.accion === 'volumen') {
+    const v = String(j.volumen ?? '').trim();
+    if (/^[+-]\d{1,3}$/.test(v)) return { accion: 'volumen', valor: v };
+    if (/^\d{1,3}$/.test(v)) return { accion: 'volumen', valor: Math.min(100, Number(v)) };
+    return { accion: 'volumen', valor: '+10' };
+  }
+  return { accion: j.accion };
+}
 
 /** Busca la canción con la API oficial de YouTube (categoría Música). Necesita YOUTUBE_API_KEY. */
-export async function buscar(consulta) {
+export async function buscar(consulta, { video = false } = {}) {
   const clave = process.env.YOUTUBE_API_KEY;
   if (!clave) {
     const e = new Error('Falta configurar la clave de YouTube (YOUTUBE_API_KEY en Render).');
@@ -72,7 +128,7 @@ export async function buscar(consulta) {
     throw e;
   }
   const url = new URL('https://www.googleapis.com/youtube/v3/search');
-  url.search = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', maxResults: '1', regionCode: 'AR', q: consulta, key: clave }).toString();
+  url.search = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', maxResults: '1', regionCode: 'AR', q: consulta, key: clave }).toString().replace('maxResults=1', 'maxResults=8');
   const r = await fetch(url, { signal: AbortSignal.timeout(10e3) });
   if (!r.ok) {
     const cuerpo = await r.json().catch(() => ({}));
@@ -80,7 +136,10 @@ export async function buscar(consulta) {
     throw new Error(motivo === 'quotaExceeded' ? 'Se terminaron las búsquedas de YouTube de hoy; mañana se renuevan.' : `YouTube no respondió la búsqueda (${motivo}).`);
   }
   const j = await r.json();
-  const item = j.items?.[0];
+  const items = (j.items || []).filter((x) => x?.id?.videoId);
+  // La versión "canción" la publica el canal automático del artista ("Artista - Topic"): solo audio con la tapa.
+  const cancion = items.find((x) => / - Topic$/.test(x.snippet?.channelTitle || ''));
+  const item = video ? items.find((x) => !/ - Topic$/.test(x.snippet?.channelTitle || '')) || items[0] : cancion || items[0];
   if (!item?.id?.videoId) return null;
   const decodificar = (s = '') => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   return { videoId: item.id.videoId, titulo: decodificar(item.snippet?.title), canal: decodificar(item.snippet?.channelTitle) };
@@ -89,7 +148,7 @@ export async function buscar(consulta) {
 /** Arma el pedido para la PC. Lo que viaja es siempre una acción de la lista y, si hay, una URL de YouTube Music. */
 export async function prepararAccion(pedido) {
   if (pedido.accion === 'poner') {
-    const encontrado = await buscar(pedido.consulta);
+    const encontrado = await buscar(pedido.consulta, { video: pedido.video === true });
     if (!encontrado) return { respuesta: `No encontré "${pedido.consulta}" en YouTube Music. Probá con otro nombre.` };
     const titulo = encontrado.titulo + (encontrado.canal && !encontrado.titulo.includes(encontrado.canal.replace(/ - Topic$/, '')) ? ` (${encontrado.canal.replace(/ - Topic$/, '')})` : '');
     return { entrada: { accion: 'poner', url: `${URL_YTM}/watch?v=${encodeURIComponent(encontrado.videoId)}`, titulo } };

@@ -12,7 +12,8 @@ const MAX_INTENTOS = 3;
 const MAX_POR_CONSULTA = 20;
 export const TIPO_LETI = 'leti_chat';
 export const TIPO_ACCION_PC = 'pc_accion';               // música y otras acciones de Leti en la PC
-const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC];       // lo que viaja por la escucha (al instante, sin horario)
+export const TIPO_INTENCION = 'leti_intencion';          // "¿esto es un pedido de música?" (respuesta en JSON)
+const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC, TIPO_INTENCION]; // viajan por la escucha (al instante, sin horario)
 const RESERVA_LETI_MINUTOS = 5;  // una respuesta de Leti que la PC tomó y no devolvió se vuelve a ofrecer antes
 const ESPERA_ESCUCHA_MS = 25e3;  // cuánto queda abierta la consulta de la PC esperando un mensaje para Leti
 const LETI_DISPONIBLE_SEG = 90;  // si la PC escuchó hace menos que esto, Leti está disponible
@@ -178,6 +179,18 @@ const limpiarInfo = (info = {}) => ({
       nucleos: numero(info.recursos.nucleos, 1024),
     },
   } : {}),
+  // Resumen de la biblioteca de Leti en la PC (sin contenido: solo nombres de materias y cantidades).
+  ...(info.biblioteca && typeof info.biblioteca === 'object' ? {
+    biblioteca: {
+      documentos: numero(info.biblioteca.documentos, 1e6),
+      fragmentos: numero(info.biblioteca.fragmentos, 1e8),
+      conError: numero(info.biblioteca.conError, 1e6),
+      indexando: info.biblioteca.indexando === true,
+      materias: (Array.isArray(info.biblioteca.materias) ? info.biblioteca.materias : []).slice(0, 50)
+        .map((m) => ({ nombre: String(m?.nombre || '').slice(0, 80), documentos: numero(m?.documentos, 1e6) }))
+        .filter((m) => m.nombre),
+    },
+  } : {}),
 });
 
 /**
@@ -242,7 +255,17 @@ async function marcarError(t, mensaje, ahora = new Date()) {
   if (fn) await fn(t, error);
 }
 
-export async function resultado(id, { texto, error } = {}, ahora = new Date()) {
+/** Fuentes de la biblioteca que usó la PC para responder: solo nombre de archivo, materia y página. */
+function limpiarFuentes(fuentes) {
+  if (!Array.isArray(fuentes)) return [];
+  return fuentes.slice(0, 8).map((f) => ({
+    archivo: String(f?.archivo || '').slice(0, 160),
+    materia: String(f?.materia || '').slice(0, 80),
+    pagina: Number.isInteger(f?.pagina) && f.pagina > 0 && f.pagina < 100000 ? f.pagina : null,
+  })).filter((f) => f.archivo);
+}
+
+export async function resultado(id, { texto, error, fuentes } = {}, ahora = new Date()) {
   const t = await db.plataforma.trabajosIA.get(id);
   if (!t) throw noEncontrado('Trabajo no encontrado.');
   if (t.estado === 'hecho' || t.estado === 'error') return { ok: true, repetido: true };
@@ -254,6 +277,6 @@ export async function resultado(id, { texto, error } = {}, ahora = new Date()) {
   if (!limpio) throw badRequest('El resultado está vacío.');
   await db.plataforma.trabajosIA.update(id, { estado: 'hecho', resultado: limpio, terminadoEn: ahora });
   const fn = RESOLVEDORES.get(t.tipo);
-  if (fn) await fn(t, limpio);
+  if (fn) await fn(t, limpio, { fuentes: limpiarFuentes(fuentes) });
   return { ok: true };
 }

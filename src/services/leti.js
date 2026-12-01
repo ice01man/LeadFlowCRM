@@ -4,6 +4,7 @@ import { db } from '../store/index.js';
 import { badRequest, noEncontrado, texto as validarTexto } from '../utils/errores.js';
 import * as nodo from './nodoIA.js';
 import * as musica from './musica.js';
+import * as recuerdos from './letiRecuerdos.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -14,16 +15,17 @@ const MAX_INSTRUCCIONES = 2000;
 const fechaLarga = (d) => new Intl.DateTimeFormat('es-AR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(d);
 
 /** Personalidad de Leti. Las indicaciones del consultor se suman al final. */
-export function instruccionesSistema(usuario, extra = '', ahora = new Date()) {
+export function instruccionesSistema(usuario, extra = '', ahora = new Date(), memoria = []) {
   const nombre = (usuario?.nombre || '').split(/\s+/)[0] || 'el consultor';
   return [
-    `Sos Leti, la asistente personal de ${nombre}, consultor de Revoluxia (soluciones tecnológicas).`,
-    'Respondés en español rioplatense (voseo), con calidez y sin vueltas: párrafos cortos y listas solo cuando ayudan.',
-    'Si no sabés algo o no estás segura, lo decís claramente en lugar de inventar. No inventes cifras, fechas ni citas.',
-    'Para cuentas importantes, mostrá el cálculo paso a paso para que se pueda revisar.',
-    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas), y no controlás la PC ni la música desde la charla: si te hablan de música, no digas que la pusiste ni que hiciste nada; sugerí pedirla empezando con "poné" y el nombre del artista. Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes, y nunca digas que hiciste algo que no podés hacer.',
+    `Sos Leti, la asistente personal de ${nombre} (consultor de Revoluxia). Sos cálida, cercana y con buena onda, como una compañera de trabajo que lo conoce: le hablás de vos, en rioplatense, y de vez en cuando lo llamás por su nombre.`,
+    'Respondés claro y sin vueltas: párrafos cortos, listas solo cuando ayudan. Si la charla es casual, contestás casual y breve.',
+    'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
+    'Por ahora solo ves esta conversación: todavía no tenés la agenda, el correo, internet ni los datos de LeadFlow. Si te los piden, decilo con naturalidad y ofrecé ayudar con lo que te cuenten.',
+    'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
+    memoria.length ? `Cosas que ${nombre} te pidió que recuerdes (tenelas en cuenta cuando vengan al caso):\n${memoria.map((r) => `- ${r}`).join('\n')}` : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -41,15 +43,31 @@ async function mensajeFallido(trabajo, error) {
   if (m && m.estado === 'pendiente') await db.plataforma.letiMensajes.update(id, { estado: 'error', error: String(error).slice(0, 300) });
 }
 
-nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta) => {
+nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
   const id = trabajo.ref?.mensajeId;
   if (!id) return;
   const m = await db.plataforma.letiMensajes.get(id);
   if (!m || m.estado !== 'pendiente') return;
-  const segundos = trabajo.createdAt ? Math.round((Date.now() - new Date(trabajo.createdAt)) / 1000) : null;
-  await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos });
+  const desde = trabajo.ref?.desde || trabajo.createdAt;
+  const segundos = desde ? Math.round((Date.now() - new Date(desde)) / 1000) : null;
+  await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
+
+// "¿Es un pedido de música?": si el modelo dice que sí, se ejecuta; si no, Leti responde como siempre.
+nodo.alResolver(nodo.TIPO_INTENCION, async (trabajo, respuesta) => {
+  const r = trabajo.ref || {};
+  const m = r.mensajeId && await db.plataforma.letiMensajes.get(r.mensajeId);
+  if (!m || m.estado !== 'pendiente') return;
+  const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
+  if (!c) return;
+  const pedido = musica.validarIntencion(respuesta);
+  if (pedido) return atenderAccion(c, pedido, { mensajeId: m._id, aprender: { usuarioId: r.usuarioId, frase: r.texto, pedido } });
+  const usuario = { id: r.usuarioId, nombre: r.nombre };
+  const mensajes = (await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 })).filter((x) => String(x._id) !== String(m._id));
+  return pedirRespuesta(usuario, c, mensajes, { mensajeId: m._id, biblioteca: r.biblioteca, desde: trabajo.createdAt });
+});
+nodo.alFallar(nodo.TIPO_INTENCION, mensajeFallido);
 nodo.alFallar(nodo.TIPO_LETI, mensajeFallido);
 
 // Acciones en la PC (música): la respuesta es el texto que devuelve la PC ("Listo, está sonando…").
@@ -58,20 +76,66 @@ nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
   if (!id) return;
   const m = await db.plataforma.letiMensajes.get(id);
   if (m && m.estado === 'pendiente') await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta });
+  // Salió bien una frase que interpretó la IA: se aprende para la próxima.
+  const a = trabajo.ref?.aprender;
+  if (a?.usuarioId && a.frase) await recuerdos.aprenderFrase(a.usuarioId, a.frase, a.pedido);
 });
 nodo.alFallar(nodo.TIPO_ACCION_PC, mensajeFallido);
 
-/** Pedido de música: se resuelve por código y lo ejecuta la PC. Devuelve true si el mensaje era eso. */
-async function atenderAccion(c, pedido) {
+/** Mensaje de Leti a completar: el que ya existe (si venía esperando) o uno nuevo. */
+async function mensajeLeti(c, mensajeId, datos) {
+  if (mensajeId) return db.plataforma.letiMensajes.update(mensajeId, datos);
+  return db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', ...datos });
+}
+
+/** Pedido de música: se busca por código y lo ejecuta la PC. */
+async function atenderAccion(c, pedido, { mensajeId = null, aprender = null } = {}) {
   let preparado;
   try { preparado = await musica.prepararAccion(pedido); } catch (e) { preparado = { respuesta: e.message }; }
   if (preparado.respuesta) {
-    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: preparado.respuesta, estado: 'listo', accion: pedido.accion });
+    await mensajeLeti(c, mensajeId, { texto: preparado.respuesta, estado: 'listo', accion: pedido.accion });
     return;
   }
-  const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: pedido.accion });
-  const trabajo = await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: preparado.entrada, ref: { mensajeId: String(m._id), conversacionId: String(c._id) } });
+  const m = await mensajeLeti(c, mensajeId, { texto: '', estado: 'pendiente', accion: pedido.accion });
+  const trabajo = await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: preparado.entrada, ref: { mensajeId: String(m._id), conversacionId: String(c._id), ...(aprender ? { aprender } : {}) } });
   await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
+}
+
+/** ¿Se usó la música en esta conversación hace poco? Así "otro" o "más fuerte" se entienden. */
+function musicaReciente(mensajes) {
+  const ultima = [...mensajes].reverse().find((m) => m.rol === 'leti' && musica.ACCIONES.includes(m.accion));
+  return Boolean(ultima && Date.now() - new Date(ultima.createdAt) < 30 * 60e3 && ultima.accion !== 'cerrar');
+}
+
+/**
+ * Decide qué hacer con un mensaje: recuerdos, música (exacta, aprendida o interpretada por la IA)
+ * o una respuesta normal de Leti (con la biblioteca, si corresponde).
+ */
+async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } = {}) {
+  const pedidoRecuerdo = recuerdos.interpretarRecuerdo(contenido);
+  if (pedidoRecuerdo) {
+    const texto = await recuerdos.atenderRecuerdo(usuario.id, pedidoRecuerdo);
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'recuerdo' });
+    return;
+  }
+  const exacto = musica.interpretar(contenido) || await recuerdos.buscarFrase(usuario.id, contenido);
+  if (exacto) return atenderAccion(c, exacto);
+  const reciente = musicaReciente(mensajes);
+  if (musica.podriaSerAccion(contenido, reciente)) {
+    const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'interpretando' });
+    const contexto = mensajes.filter((x) => x.estado === 'listo' && x.texto).slice(-4)
+      .map((x) => ({ role: x.rol === 'leti' ? 'assistant' : 'user', content: x.texto.slice(0, 300) }));
+    while (contexto.length && contexto[0].role !== 'user') contexto.shift();
+    if (!contexto.length || contexto.at(-1).content !== contenido.slice(0, 300)) contexto.push({ role: 'user', content: contenido });
+    const trabajo = await nodo.encolar({
+      tipo: nodo.TIPO_INTENCION,
+      entrada: { sistema: musica.instruccionesIntencion(reciente), mensajes: contexto, formato: musica.ESQUEMA_INTENCION, maxTokens: 80 },
+      ref: { mensajeId: String(m._id), conversacionId: String(c._id), usuarioId: String(usuario.id), nombre: usuario.nombre || '', texto: contenido, biblioteca },
+    });
+    await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
+    return;
+  }
+  return pedirRespuesta(usuario, c, mensajes, { biblioteca });
 }
 
 export async function estado(usuario) {
@@ -81,8 +145,20 @@ export async function estado(usuario) {
     leti: nodo.estadoLeti(n),
     modelo: n?.info?.modelo || '',
     instrucciones: n?.leti?.instrucciones || '',
+    biblioteca: n?.info?.biblioteca || null,
+    recuerdos: (await recuerdos.listarRecuerdos(usuario.id)).map((r) => ({ _id: r._id, texto: r.texto })),
+    frases: (await recuerdos.frasesAprendidas(usuario.id)).map((f) => ({ _id: f._id, ejemplo: f.ejemplo || f.frase, pedido: f.pedido, usos: f.usos })),
     conversaciones: conversaciones.map((c) => ({ _id: c._id, titulo: c.titulo, ultimaActividad: c.ultimaActividad })),
   };
+}
+
+/** Borrar un recuerdo o una frase aprendida (solo los propios). */
+export async function borrarAprendido(usuario, tipo, id) {
+  const repo = tipo === 'recuerdos' ? db.plataforma.letiRecuerdos : db.plataforma.letiFrases;
+  const x = await repo.get(id);
+  if (!x || String(x.usuarioId) !== String(usuario.id)) throw noEncontrado('No encontrado.');
+  await repo.remove(id);
+  return { ok: true };
 }
 
 export async function conversacion(usuario, id) {
@@ -116,13 +192,24 @@ async function nodoConfigurado() {
   return n;
 }
 
-async function pedirRespuesta(usuario, c, mensajes) {
+const limpiarBiblioteca = (b) => (b === 'no' || b === 'auto' ? b : (typeof b === 'string' && b.trim() ? b.trim().slice(0, 80) : 'auto'));
+
+async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null } = {}) {
   const n = await nodoConfigurado();
-  const respuesta = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente' });
+  const memoria = (await recuerdos.listarRecuerdos(usuario.id)).map((r) => r.texto);
+  const respuesta = await mensajeLeti(c, mensajeId, { texto: '', estado: 'pendiente', accion: '' });
+  const pregunta = [...mensajes].reverse().find((m) => m.rol === 'usuario')?.texto || '';
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,
-    entrada: { sistema: instruccionesSistema(usuario, n.leti?.instrucciones || ''), mensajes: historial(mensajes), maxTokens: MAX_TOKENS_RESPUESTA },
-    ref: { mensajeId: String(respuesta._id), conversacionId: String(c._id) },
+    entrada: {
+      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria),
+      mensajes: historial(mensajes),
+      maxTokens: MAX_TOKENS_RESPUESTA,
+      // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
+      biblioteca: limpiarBiblioteca(biblioteca),
+      pregunta: pregunta.slice(0, 500),
+    },
+    ref: { mensajeId: String(respuesta._id), conversacionId: String(c._id), ...(desde ? { desde } : {}) },
   });
   return db.plataforma.letiMensajes.update(respuesta._id, { trabajoId: String(trabajo._id) });
 }
@@ -139,24 +226,21 @@ export async function enviar(usuario, body = {}) {
   const anteriores = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
   if (anteriores.some((m) => m.estado === 'pendiente')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
   const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
-  const pedido = musica.interpretar(contenido);
-  if (pedido) await atenderAccion(c, pedido);
-  else if (musica.pareceMusica(contenido)) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: musica.AYUDA_MUSICA, estado: 'listo', accion: 'ayuda' });
-  else await pedirRespuesta(usuario, c, [...anteriores, propio]);
+  await enrutar(usuario, c, contenido, [...anteriores, propio], { biblioteca: body.biblioteca });
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
   return conversacion(usuario, c._id);
 }
 
 /** Vuelve a pedir la última respuesta que falló. */
-export async function reintentar(usuario, id) {
+export async function reintentar(usuario, id, body = {}) {
   const c = await propia(usuario, id);
   const mensajes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
   const ultimo = mensajes[mensajes.length - 1];
   if (!ultimo || ultimo.rol !== 'leti' || ultimo.estado !== 'error') throw badRequest('No hay una respuesta fallida para reintentar.');
   await db.plataforma.letiMensajes.remove(ultimo._id);
-  const pedido = ultimo.accion ? musica.interpretar(mensajes.at(-2)?.texto || '') : null;
-  if (pedido) await atenderAccion(c, pedido);
-  else await pedirRespuesta(usuario, c, mensajes.slice(0, -1));
+  const previos = mensajes.slice(0, -1);
+  const texto = [...previos].reverse().find((m) => m.rol === 'usuario')?.texto || '';
+  await enrutar(usuario, c, texto, previos, { biblioteca: body.biblioteca });
   return conversacion(usuario, c._id);
 }
 
