@@ -25,7 +25,57 @@ const listaConv = el('nav', { class: 'leti-conversaciones', 'aria-label': 'Conve
 const hilo = el('div', { class: 'leti-hilo', 'aria-live': 'polite' });
 const entrada = el('textarea', { id: 'leti-texto', rows: '1', maxlength: '2000', placeholder: `Escribile a Leti…${tactil ? '' : ' (Enter envía, Shift+Enter baja de línea)'}`, 'aria-label': 'Mensaje para Leti' });
 const enviar = el('button', { type: 'submit', class: 'chico' }, 'Enviar');
-const formulario = el('form', { class: 'leti-escribir' }, entrada, enviar);
+
+// Dictado por voz: lo hace el navegador (Chrome, Edge y Android). En los que no lo tienen, el botón no aparece.
+const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition;
+const microfono = Reconocimiento ? el('button', { type: 'button', class: 'secundario chico leti-mic', 'aria-pressed': 'false', title: 'Dictar por voz' }, 'Dictar') : null;
+let escuchando = null;
+function frenarDictado() { try { escuchando?.stop(); } catch { /* ya estaba frenado */ } }
+microfono?.addEventListener('click', () => {
+  if (escuchando) { frenarDictado(); return; }
+  const r = new Reconocimiento();
+  r.lang = 'es-AR';
+  r.continuous = true;
+  r.interimResults = false;
+  const base = entrada.value.trim();
+  let dicho = '';
+  r.onresult = (ev) => {
+    for (let i = ev.resultIndex; i < ev.results.length; i += 1) if (ev.results[i].isFinal) dicho += `${ev.results[i][0].transcript.trim()} `;
+    entrada.value = [base, dicho.trim()].filter(Boolean).join(' ');
+    ajustar();
+  };
+  r.onerror = (ev) => { if (ev.error === 'not-allowed') aviso('Para dictar, permití el uso del micrófono en el navegador.', 'error'); };
+  r.onend = () => { escuchando = null; microfono.textContent = 'Dictar'; microfono.setAttribute('aria-pressed', 'false'); microfono.classList.remove('activo'); entrada.focus(); };
+  r.start();
+  escuchando = r;
+  microfono.textContent = 'Frenar';
+  microfono.setAttribute('aria-pressed', 'true');
+  microfono.classList.add('activo');
+});
+
+// Leer en voz alta: también lo hace el navegador, con la voz en español que tenga instalada.
+const puedeHablar = 'speechSynthesis' in window;
+function vozEspanol() {
+  const voces = speechSynthesis.getVoices();
+  return voces.find((v) => v.lang === 'es-AR') || voces.find((v) => v.lang?.startsWith('es-') && /latin|419|US|MX/i.test(`${v.lang} ${v.name}`)) || voces.find((v) => v.lang?.startsWith('es'));
+}
+function textoPlano(t) { return String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim(); }
+function leer(texto, boton) {
+  if (speechSynthesis.speaking) { speechSynthesis.cancel(); if (boton?.dataset.hablando) return; }
+  const u = new SpeechSynthesisUtterance(textoPlano(texto));
+  u.lang = 'es-AR';
+  const voz = vozEspanol();
+  if (voz) u.voice = voz;
+  document.querySelectorAll('[data-hablando]').forEach((b) => { delete b.dataset.hablando; b.textContent = 'Escuchar'; });
+  if (boton) { boton.dataset.hablando = '1'; boton.textContent = 'Callar'; }
+  u.onend = () => { if (boton) { delete boton.dataset.hablando; boton.textContent = 'Escuchar'; } };
+  speechSynthesis.speak(u);
+}
+let leerSolo = false;
+try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
+const leidos = new Set();
+
+const formulario = el('form', { class: 'leti-escribir' }, entrada, microfono, enviar);
 const panelConv = el('aside', { class: 'leti-lateral', id: 'leti-lateral' });
 const verConv = el('button', { type: 'button', class: 'secundario chico solo-movil', 'aria-controls': 'leti-lateral', 'aria-expanded': 'false' }, 'Conversaciones');
 
@@ -62,7 +112,9 @@ function burbuja(m) {
     return el('div', { class: 'leti-msg leti error' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('p', {}, `No pude responder: ${m.error || 'la PC no contestó'}.`), reintentar);
   }
-  return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null),
+  const escuchar = puedeHablar ? el('button', { type: 'button', class: 'enlace leti-escuchar' }, 'Escuchar') : null;
+  escuchar?.addEventListener('click', () => leer(m.texto, escuchar));
+  return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null, escuchar),
     el('div', { class: 'leti-texto' }, textoRico(m.texto)));
 }
 
@@ -89,8 +141,12 @@ function dibujarHilo() {
 
 async function refrescar() {
   if (!actual?.conversacion) return;
+  const pendientes = new Set((actual.mensajes || []).filter((m) => m.estado === 'pendiente').map((m) => m._id));
   try { actual = await api('GET', `/plataforma/leti/conversaciones/${actual.conversacion._id}`); } catch { /* reintenta en el próximo ciclo */ }
   dibujarHilo();
+  // Si está activado "leer las respuestas", Leti habla apenas llega lo que estaba esperando.
+  const nueva = (actual.mensajes || []).find((m) => pendientes.has(m._id) && m.estado === 'listo');
+  if (nueva && leerSolo && puedeHablar && !leidos.has(nueva._id)) { leidos.add(nueva._id); leer(nueva.texto); }
 }
 
 async function abrir(id) {
@@ -110,6 +166,7 @@ entrada.addEventListener('keydown', (ev) => {
 });
 formulario.addEventListener('submit', (ev) => {
   ev.preventDefault();
+  frenarDictado();
   const texto = entrada.value.trim();
   if (!texto) return;
   conBoton(enviar, async () => {
@@ -147,10 +204,19 @@ borrar.addEventListener('click', () => conBoton(borrar, async () => {
   abrir(null);
 }));
 
+const casillaLeer = el('input', { type: 'checkbox', id: 'leti-leer' });
+casillaLeer.checked = leerSolo;
+casillaLeer.addEventListener('change', () => {
+  leerSolo = casillaLeer.checked;
+  try { localStorage.setItem('leti-leer', leerSolo ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  if (!leerSolo && puedeHablar) speechSynthesis.cancel();
+});
 poner(panelConv, listaConv,
   el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Personalidad de Leti'),
     el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
-    el('div', { class: 'acciones' }, guardar)),
+    el('div', { class: 'acciones' }, guardar),
+    puedeHablar ? el('label', { class: 'leti-casilla' }, casillaLeer, 'Leer las respuestas en voz alta en este dispositivo') : null,
+    Reconocimiento ? el('p', { class: 'suave chico-texto' }, 'El dictado y la voz los hace el navegador. En Chrome, el dictado pasa por los servidores de Google para convertir la voz en texto.') : null),
   zonaBorrar);
 
 poner(app,
