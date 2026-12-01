@@ -1,6 +1,7 @@
 // PC de IA (nodo): estado con semáforo, clave del trabajador y cola de trabajos.
 // La PC no recibe conexiones: consulta cada `cadaMinutos` dentro del horario, toma trabajos y devuelve resultados.
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { db } from '../store/index.js';
 import { badRequest, noEncontrado, noAutorizado } from '../utils/errores.js';
 
@@ -9,6 +10,15 @@ const MIN = 60e3;
 const RESERVA_MINUTOS = 15;      // si la PC tomó un trabajo y no respondió en este tiempo, se vuelve a ofrecer
 const MAX_INTENTOS = 3;
 const MAX_POR_CONSULTA = 20;
+export const TIPO_LETI = 'leti_chat';
+const RESERVA_LETI_MINUTOS = 5;  // una respuesta de Leti que la PC tomó y no devolvió se vuelve a ofrecer antes
+const ESPERA_ESCUCHA_MS = 25e3;  // cuánto queda abierta la consulta de la PC esperando un mensaje para Leti
+const LETI_DISPONIBLE_SEG = 90;  // si la PC escuchó hace menos que esto, Leti está disponible
+
+// Aviso interno: cuando entra un mensaje para Leti, se despierta a la PC que está escuchando.
+// Render corre una sola instancia; igual, si se pierde un aviso, la próxima escucha lo encuentra en la base.
+const avisos = new EventEmitter();
+avisos.setMaxListeners(20);
 const hash = (clave) => crypto.createHash('sha256').update(String(clave)).digest('hex');
 
 export async function obtenerNodo() {
@@ -75,8 +85,18 @@ export async function resumen(ahora = new Date()) {
     ultimoLatido: nodo?.ultimoLatido || null,
     claveCreada: nodo?.claveCreada || null,
     info: nodo?.info || {},
+    leti: estadoLeti(nodo, ahora),
     cola: { pendientes, tomados, hechos24, errores24 },
   };
+}
+
+/** Leti está disponible si la PC quedó escuchando hace muy poco (lo hace todo el tiempo, sin horario). */
+export function estadoLeti(nodo, ahora = new Date()) {
+  if (!nodo?.claveHash) return { estado: 'sin_configurar', texto: 'Leti necesita la PC de IA configurada', segundos: null };
+  const ultima = nodo.ultimaEscucha ? new Date(nodo.ultimaEscucha) : null;
+  const segundos = ultima ? Math.max(0, Math.round((ahora - ultima) / 1000)) : null;
+  if (segundos !== null && segundos <= LETI_DISPONIBLE_SEG) return { estado: 'disponible', texto: 'Leti está disponible', segundos };
+  return { estado: 'no_disponible', texto: ultima ? 'Leti no está conectada' : 'La PC todavía no escuchó a Leti (actualizá el trabajador)', segundos };
 }
 
 /** Genera una clave nueva para el trabajador (la anterior deja de valer). Se muestra una sola vez. */
@@ -121,8 +141,10 @@ export async function nodoDisponible() {
   return Boolean(nodo?.claveHash && nodo.activo !== false);
 }
 
-export async function encolar({ organizacionId, tipo, entrada, ref }) {
-  return db.plataforma.trabajosIA.create({ organizacionId, tipo, entrada, ref, estado: 'pendiente' });
+export async function encolar({ organizacionId = null, tipo, entrada, ref }) {
+  const t = await db.plataforma.trabajosIA.create({ organizacionId, tipo, entrada, ref, estado: 'pendiente' });
+  avisos.emit('trabajo', tipo);
+  return t;
 }
 
 // ---------- Lado del trabajador (la PC) ----------
@@ -153,32 +175,69 @@ export async function pedir(nodo, info, ahora = new Date()) {
   await db.plataforma.nodosIA.update(nodo._id, { ultimoLatido: ahora, ...(info && typeof info === 'object' ? { info: limpiarInfo(info) } : {}) });
   const configuracion = { horaInicio: nodo.horaInicio, horaFin: nodo.horaFin, cadaMinutos: nodo.cadaMinutos };
   if (nodo.activo === false) return { trabajos: [], configuracion };
-  const vencido = new Date(ahora - RESERVA_MINUTOS * MIN);
-  const candidatos = await db.plataforma.trabajosIA.list({ $or: [{ estado: 'pendiente' }, { estado: 'tomado', tomadoEn: { $lt: vencido } }] }, { sort: { createdAt: 1 }, limit: MAX_POR_CONSULTA });
-  const trabajos = [];
-  for (const t of candidatos) {
-    if (t.intentos >= MAX_INTENTOS) {
-      await db.plataforma.trabajosIA.update(t._id, { estado: 'error', error: 'Sin respuesta de la PC después de varios intentos.', terminadoEn: ahora });
-      continue;
-    }
-    await db.plataforma.trabajosIA.update(t._id, { estado: 'tomado', tomadoEn: ahora, intentos: t.intentos + 1 });
-    trabajos.push({ id: String(t._id), tipo: t.tipo, entrada: t.entrada });
-  }
+  // Los mensajes para Leti van por la escucha, no por acá.
+  const trabajos = await tomarTrabajos({ tipo: { $ne: TIPO_LETI } }, RESERVA_MINUTOS, ahora);
   return { trabajos, configuracion };
 }
 
+/** Toma los trabajos disponibles que cumplen el filtro. Cada uno se toma "si sigue como estaba", para no darlo dos veces. */
+async function tomarTrabajos(filtro, reservaMinutos, ahora) {
+  const vencido = new Date(ahora - reservaMinutos * MIN);
+  const candidatos = await db.plataforma.trabajosIA.list({ ...filtro, $or: [{ estado: 'pendiente' }, { estado: 'tomado', tomadoEn: { $lt: vencido } }] }, { sort: { createdAt: 1 }, limit: MAX_POR_CONSULTA });
+  const trabajos = [];
+  for (const t of candidatos) {
+    if (t.intentos >= MAX_INTENTOS) {
+      await marcarError(t, 'Sin respuesta de la PC después de varios intentos.', ahora);
+      continue;
+    }
+    const tomado = await db.plataforma.trabajosIA.updateOne({ _id: t._id, estado: t.estado, intentos: t.intentos }, { estado: 'tomado', tomadoEn: ahora, intentos: t.intentos + 1 });
+    if (tomado) trabajos.push({ id: String(t._id), tipo: t.tipo, entrada: t.entrada });
+  }
+  return trabajos;
+}
+
+/**
+ * La PC queda escuchando a Leti: la consulta se mantiene abierta hasta 25 segundos y vuelve apenas
+ * hay un mensaje. Es también un latido (Leti funciona a toda hora, sin el horario de los agentes).
+ */
+export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}) {
+  const ahora = () => new Date();
+  await db.plataforma.nodosIA.update(nodo._id, { ultimoLatido: ahora(), ultimaEscucha: ahora(), ...(info && typeof info === 'object' ? { info: limpiarInfo(info) } : {}) });
+  const filtro = { tipo: TIPO_LETI };
+  let trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
+  if (trabajos.length || esperaMs <= 0) return { trabajos };
+  await new Promise((listo) => {
+    const fin = () => { clearTimeout(reloj); avisos.off('trabajo', alAviso); listo(); };
+    const alAviso = (tipo) => { if (tipo === TIPO_LETI) fin(); };
+    const reloj = setTimeout(fin, esperaMs);
+    avisos.on('trabajo', alAviso);
+  });
+  trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
+  await db.plataforma.nodosIA.update(nodo._id, { ultimaEscucha: ahora() });
+  return { trabajos };
+}
+
 const RESOLVEDORES = new Map(); // tipo → función(trabajo, texto) que aplica el resultado
+const AL_FALLAR = new Map();    // tipo → función(trabajo, error) para avisar que no se pudo
 export const alResolver = (tipo, fn) => RESOLVEDORES.set(tipo, fn);
+export const alFallar = (tipo, fn) => AL_FALLAR.set(tipo, fn);
+
+async function marcarError(t, mensaje, ahora = new Date()) {
+  const error = String(mensaje).slice(0, 300);
+  await db.plataforma.trabajosIA.update(t._id, { estado: 'error', error, terminadoEn: ahora });
+  const fn = AL_FALLAR.get(t.tipo);
+  if (fn) await fn(t, error);
+}
 
 export async function resultado(id, { texto, error } = {}, ahora = new Date()) {
   const t = await db.plataforma.trabajosIA.get(id);
   if (!t) throw noEncontrado('Trabajo no encontrado.');
   if (t.estado === 'hecho' || t.estado === 'error') return { ok: true, repetido: true };
   if (error) {
-    await db.plataforma.trabajosIA.update(id, { estado: 'error', error: String(error).slice(0, 300), terminadoEn: ahora });
+    await marcarError(t, error, ahora);
     return { ok: true };
   }
-  const limpio = String(texto ?? '').trim().slice(0, 4000);
+  const limpio = String(texto ?? '').trim().slice(0, 8000);
   if (!limpio) throw badRequest('El resultado está vacío.');
   await db.plataforma.trabajosIA.update(id, { estado: 'hecho', resultado: limpio, terminadoEn: ahora });
   const fn = RESOLVEDORES.get(t.tipo);

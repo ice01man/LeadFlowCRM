@@ -2,6 +2,9 @@
 // Todo el contenido se arma con nodos del DOM y textContent (nunca innerHTML con datos): evita inyección de HTML.
 import { api } from './api.js';
 
+// Aplicación instalable (PWA): el service worker solo da una pantalla de "sin conexión"; no guarda datos.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
 /** Crea un elemento: el('button', { class: 'x', onclick: fn }, 'Texto', otroNodo) */
 export function el(tag, attrs = {}, ...hijos) {
   const n = document.createElement(tag);
@@ -80,6 +83,7 @@ const ICONOS = {
   plataforma: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
   diagnosticos: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 6.5h8v3.5H8zM8.5 14h.01M12 14h.01M15.5 14h.01M8.5 17.5h.01M12 17.5h.01M15.5 17.5h.01',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  leti: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01',
 };
 export function icono(nombre) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -106,7 +110,7 @@ export function barra({ usuario, organizacion, esSuperadmin }, activa = '') {
   }
   if (esSuperadmin) {
     if (links.length) links.push(null);
-    links.push(['/clientes', 'Mis clientes', 'clientes'], ['/diagnosticos', 'Diagnósticos', 'diagnosticos'], ['/plataforma', 'Plataforma', 'plataforma']);
+    links.push(['/leti', 'Leti', 'leti'], ['/clientes', 'Mis clientes', 'clientes'], ['/diagnosticos', 'Diagnósticos', 'diagnosticos'], ['/plataforma', 'Plataforma', 'plataforma']);
   }
   const nav = el('nav', { 'aria-label': 'Secciones' }, links.map((l) => (l
     ? el('a', { href: l[0], class: l[0] === activa ? 'activo' : '', 'aria-current': l[0] === activa ? 'page' : false }, icono(l[2]), l[1])

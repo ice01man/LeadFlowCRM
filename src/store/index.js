@@ -77,13 +77,20 @@ export async function iniciarStore() {
     const Diagnostico = (await import('../models/Diagnostico.js')).default;
     await Diagnostico.init();
     db.plataforma.diagnosticos = repoMongo(Diagnostico);
+    const LetiConversacion = (await import('../models/LetiConversacion.js')).default;
+    const LetiMensaje = (await import('../models/LetiMensaje.js')).default;
+    await Promise.all([LetiConversacion.init(), LetiMensaje.init()]);
+    db.plataforma.letiConversaciones = repoMongo(LetiConversacion);
+    db.plataforma.letiMensajes = repoMongo(LetiMensaje);
   } else {
     db.plataforma.organizaciones = repoMemoria({ unique: ['nombre'], defaults: { cuit: '', verticalCodigo: '', plan: 'prueba', llmActivo: true, activa: true } });
     db.plataforma.usuarios = repoMemoria({ unique: ['email'], defaults: { telefono: '', activo: true, organizacionId: null } });
     db.plataforma.verticales = repoMemoria({ unique: ['codigo'], defaults: { descripcion: '', activo: true } });
     db.plataforma.diagnosticos = repoMemoria({ defaults: { organizacionId: null, moneda: 'ARS', datos: {}, resultados: {}, notas: '' } });
-    db.plataforma.nodosIA = repoMemoria({ unique: ['codigo'], defaults: { nombre: 'PC de IA', activo: true, claveHash: '', claveCreada: null, horaInicio: 6, horaFin: 20, cadaMinutos: 10, ultimoLatido: null, info: {} } });
-    db.plataforma.trabajosIA = repoMemoria({ defaults: { entrada: {}, ref: {}, estado: 'pendiente', intentos: 0, tomadoEn: null, terminadoEn: null, resultado: '', error: '' } });
+    db.plataforma.nodosIA = repoMemoria({ unique: ['codigo'], defaults: { nombre: 'PC de IA', activo: true, claveHash: '', claveCreada: null, horaInicio: 6, horaFin: 20, cadaMinutos: 10, ultimoLatido: null, info: {}, ultimaEscucha: null, leti: {} } });
+    db.plataforma.trabajosIA = repoMemoria({ defaults: { organizacionId: null, entrada: {}, ref: {}, estado: 'pendiente', intentos: 0, tomadoEn: null, terminadoEn: null, resultado: '', error: '' } });
+    db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null } });
+    db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', error: '', segundos: null } });
     db._negocio.acciones = repoMemoria({ defaults: { motivo: '', prioridad: 0, entidad: {}, propuesta: {}, editada: false, automatica: false, estado: 'pendiente', motivoRechazo: '', resultado: null, resueltaPor: '', resueltaEn: null, eventos: [] } });
     db._negocio.empresas = repoMemoria({ defaults: { cuit: '', segmento: '', direccion: '', municipio: '', localidad: '', telefono: '', sitioWeb: '', notas: '', busqueda: '', activa: true } });
     db._negocio.contactos = repoMemoria({ defaults: { empresaId: null, empresaNombre: '', owner: null, apellido: '', email: '', telefono: '', telefonoNormalizado: '', cargo: '', segmento: '', direccion: '', municipio: '', localidad: '', lifecycleStage: 'lead', etiquetas: [], notas: '', origen: 'manual', scoreBANT: 0, scoreIA: 0, scoreChurn: 0, fechaUltimaInteraccion: null, fechaUltimaCompra: null, busqueda: '', activo: true } });

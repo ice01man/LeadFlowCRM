@@ -58,6 +58,7 @@ h3 { font-size: 1rem; font-weight: 650; margin: 0; }
 .suave { color: var(--suave); }
 .chico-texto { font-size: .82rem; }
 .vacio { color: var(--suave); padding: 14px 0; margin: 0; }
+[hidden] { display: none !important; }
 .oculto { display: none !important; }
 .sin-corte { white-space: nowrap; }
 .alerta { color: var(--vencido); font-size: .88rem; }
@@ -665,3 +666,53 @@ label.en-linea { margin: 0 0 0 8px; }
 .alerta-ia { display: block; text-decoration: none; color: var(--texto); background: var(--vencido-suave); border: 1px solid var(--vencido); border-radius: var(--radio-panel); padding: 12px 16px; margin-bottom: 16px; }
 .alerta-ia strong { color: var(--vencido); }
 #ia h3 { margin-top: 18px; }
+
+/* ---------- Leti, asistente personal del consultor ---------- */
+.leti-pantalla { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; margin-top: 16px; height: calc(100dvh - 150px); min-height: 420px; }
+.leti-lateral { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+.leti-conversaciones button { margin-top: 0; }
+.leti-conversaciones ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.leti-conversaciones a { display: block; padding: 8px 10px; border-radius: var(--radio-control); color: var(--texto); text-decoration: none; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leti-conversaciones a:hover { background: var(--panel); }
+.leti-conversaciones a.activa { background: var(--panel); box-shadow: inset 3px 0 0 var(--acento); font-weight: 600; }
+.leti-ajustes { background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio-control); padding: 10px 12px; }
+.leti-ajustes summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.leti-ajustes label { display: block; margin: 10px 0 4px; font-size: .82rem; color: var(--suave); }
+.leti-lateral > .acciones { margin-top: auto; }
+.leti-chat { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio-panel); }
+.leti-hilo { flex: 1; overflow-y: auto; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+.leti-msg { max-width: min(680px, 88%); line-height: 1.55; }
+.leti-msg.propio { align-self: flex-end; background: var(--acento-suave); padding: 10px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
+.leti-msg.leti { align-self: flex-start; }
+.leti-msg.leti .leti-texto { padding: 2px 0; }
+.leti-msg.error p { color: var(--vencido); margin: 4px 0 8px; }
+.leti-quien { font-family: var(--fuente-titulos); font-weight: 700; color: var(--acento); font-size: .85rem; margin-bottom: 2px; }
+.leti-quien .suave { font-family: var(--fuente-texto); font-weight: 400; }
+.leti-texto p { margin: 0 0 8px; }
+.leti-texto p:last-child { margin-bottom: 0; }
+.leti-texto ul, .leti-texto ol { margin: 0 0 8px; padding-left: 22px; }
+.leti-texto li { margin-bottom: 3px; }
+.leti-texto .leti-titulo { font-weight: 700; margin-top: 10px; }
+.leti-texto code { background: var(--panel-2); border: 1px solid var(--borde); border-radius: 4px; padding: 0 4px; font-size: .88em; }
+.leti-texto pre { background: var(--panel-2); border: 1px solid var(--borde); border-radius: var(--radio-control); padding: 10px 12px; overflow-x: auto; }
+.leti-texto pre code { border: 0; padding: 0; background: none; }
+.leti-pensando { display: flex; align-items: center; gap: 10px; color: var(--suave); font-size: .9rem; }
+.puntos { display: inline-flex; gap: 4px; }
+.puntos i { width: 7px; height: 7px; border-radius: 50%; background: var(--acento); opacity: .3; animation: leti-punto 1.2s infinite ease-in-out; }
+.puntos i:nth-child(2) { animation-delay: .2s; }
+.puntos i:nth-child(3) { animation-delay: .4s; }
+@keyframes leti-punto { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.leti-bienvenida { margin: auto 0; max-width: 560px; }
+.leti-bienvenida h2 { margin: 0 0 6px; }
+.leti-sugerencias { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 14px; }
+.leti-sugerencias button { margin: 0; text-align: left; font-weight: 500; }
+.leti-escribir { display: flex; gap: 10px; align-items: flex-end; padding: 12px 14px; border-top: 1px solid var(--borde); }
+.leti-escribir textarea { flex: 1; resize: none; max-height: 200px; min-height: 42px; line-height: 1.45; }
+.leti-escribir button { margin: 0; flex: none; padding: 10px 18px; }
+@media (max-width: 900px) {
+  .leti-pantalla { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 235px); min-height: 360px; margin-top: 10px; }
+  .leti-lateral { display: none; }
+  .leti-lateral.abierto { display: flex; max-height: 45dvh; }
+  .leti-hilo { padding: 14px; }
+  .leti-msg { max-width: 94%; }
+}

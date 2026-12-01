@@ -1,0 +1,20 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+export const ESTADOS_MENSAJE = ['pendiente', 'listo', 'error'];
+
+// Un mensaje de una conversación con Leti. Los de Leti nacen "pendiente" y se completan
+// cuando la PC de IA devuelve la respuesta.
+const mensajeSchema = new Schema({
+  conversacionId: { type: Schema.Types.ObjectId, ref: 'LetiConversacion', required: true },
+  rol: { type: String, enum: ['usuario', 'leti'], required: true },
+  texto: { type: String, default: '' },
+  estado: { type: String, enum: ESTADOS_MENSAJE, default: 'listo' },
+  trabajoId: { type: String, default: '' },
+  error: { type: String, default: '' },
+  segundos: { type: Number, default: null },        // cuánto tardó la PC en responder
+}, { timestamps: true, minimize: false });
+
+mensajeSchema.index({ conversacionId: 1, createdAt: 1 });
+
+export default mongoose.models.LetiMensaje || mongoose.model('LetiMensaje', mensajeSchema, 'leti_mensajes');

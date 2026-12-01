@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 // Trabajador de IA de LeadFlow (Revoluxia). Corre en la PC con Ollama.
-// No abre puertos: dentro del horario consulta a LeadFlow cada N minutos, toma los trabajos,
-// los resuelve con Ollama en la misma PC y devuelve el resultado. Cada consulta es también
-// el "latido" que mantiene el semáforo en verde.
+// No abre puertos. Hace dos cosas a la vez:
+//  1. Agentes del CRM: dentro del horario consulta a LeadFlow cada N minutos, toma los trabajos,
+//     los resuelve con Ollama en la misma PC y devuelve el resultado.
+//  2. Leti: todo el día queda "escuchando" (una consulta que LeadFlow mantiene abierta hasta 25 s
+//     y devuelve apenas llega un mensaje), así responde enseguida.
+// Cada consulta es también el "latido" que mantiene el semáforo en verde.
 //
-// Uso:  node trabajador.mjs            (servicio: consulta según el horario)
-//       node trabajador.mjs --una-vez  (prueba: una consulta ahora, aunque esté fuera de horario)
+// Uso:  node trabajador.mjs            (servicio)
+//       node trabajador.mjs --una-vez  (prueba: una consulta de los agentes y una escucha de Leti)
 // Requiere Node 18 o superior. Sin dependencias.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -43,6 +46,14 @@ if (!CONF.leadflow || !CONF.clave || !CONF.modelo) {
 let horario = { horaInicio: 6, horaFin: 20, cadaMinutos: 10 };
 const horaArgentina = () => { const d = new Date(Date.now() - 3 * 3600e3); return d.getUTCHours() + d.getUTCMinutes() / 60; };
 const enHorario = () => { const h = horaArgentina(); return h >= horario.horaInicio && h < horario.horaFin; };
+
+// Si Ollama responde se revisa cada tanto, no en cada escucha de Leti.
+let ollamaCache = { ok: false, cuando: 0 };
+async function ollamaListo() {
+  if (Date.now() - ollamaCache.cuando > 5 * 60e3 || !ollamaCache.ok) ollamaCache = { ok: await ollamaDisponible(), cuando: Date.now() };
+  return ollamaCache.ok;
+}
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname() });
 
 async function ollamaDisponible() {
   try {
@@ -80,12 +91,48 @@ async function redactar({ sistema, usuario, maxTokens }) {
     .trim();
 }
 
-async function leadflow(ruta, cuerpo) {
+/** Respuesta de Leti: conversación completa (instrucciones + historial). */
+async function responderLeti({ sistema, mensajes, maxTokens }) {
+  const r = await fetch(`${CONF.ollama}/api/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: CONF.modelo,
+      stream: false,
+      messages: [{ role: 'system', content: sistema || '' }, ...(Array.isArray(mensajes) ? mensajes : [])],
+      options: { temperature: 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
+    }),
+    signal: AbortSignal.timeout(5 * 60e3),
+  });
+  if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
+  const j = await r.json();
+  return String(j.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
+
+/** Resuelve un trabajo según su tipo y devuelve el resultado a LeadFlow. */
+async function resolver(t) {
+  try {
+    const inicio = Date.now();
+    let texto;
+    if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
+    else if (t.tipo === 'leti_chat') texto = await responderLeti(t.entrada || {});
+    else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
+    if (!texto) throw new Error('El modelo devolvió un texto vacío');
+    await leadflow(`/trabajos/${t.id}`, { texto });
+    log(`${t.tipo === 'leti_chat' ? 'Leti respondió' : 'Trabajo'} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
+  } catch (e) {
+    ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar
+    log(`Trabajo ${t.id} con error: ${e.message}`);
+    await leadflow(`/trabajos/${t.id}`, { error: e.message }).catch(() => null);
+  }
+}
+
+async function leadflow(ruta, cuerpo, { timeout = 60e3 } = {}) {
   const r = await fetch(`${CONF.leadflow}/api/ia/trabajador${ruta}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${CONF.clave}` },
     body: JSON.stringify(cuerpo || {}),
-    signal: AbortSignal.timeout(60e3), // Render gratis puede tardar en despertar
+    signal: AbortSignal.timeout(timeout), // Render gratis puede tardar en despertar
   });
   if (r.status === 401) throw new Error('LeadFlow rechazó la clave: generá una nueva en Plataforma → Agente IA y cargala en trabajador.env');
   if (!r.ok) throw new Error(`LeadFlow respondió ${r.status}`);
@@ -94,22 +141,36 @@ async function leadflow(ruta, cuerpo) {
 
 async function ciclo() {
   const ollama = await ollamaDisponible();
-  const r = await leadflow('/pedir', { info: { version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname() } });
+  ollamaCache = { ok: ollama, cuando: Date.now() };
+  const r = await leadflow('/pedir', { info: info(ollama) });
   if (r.configuracion) horario = r.configuracion;
   if (!r.trabajos.length) { log(`Consulta OK, sin trabajos.${ollama ? '' : ' Ojo: Ollama no está disponible.'}`); return; }
   log(`${r.trabajos.length} trabajo(s) para hacer.`);
   if (!ollama) { log('Ollama no está disponible: los trabajos vuelven a la cola y se reintentan más tarde.'); return; }
+  for (const t of r.trabajos) await resolver(t);
+}
+
+/** Una escucha de Leti: LeadFlow la tiene abierta hasta 25 s y devuelve los mensajes que lleguen. */
+async function escucha() {
+  const ollama = await ollamaListo();
+  const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
+    if (!ollama) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log('Mensaje para Leti.');
+    await resolver(t);
+  }
+}
+
+async function escucharLeti() {
+  let espera = 0;
+  for (;;) {
     try {
-      if (t.tipo !== 'redactar_mensaje') throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
-      const inicio = Date.now();
-      const texto = await redactar(t.entrada || {});
-      if (!texto) throw new Error('El modelo devolvió un texto vacío');
-      await leadflow(`/trabajos/${t.id}`, { texto });
-      log(`Trabajo ${t.id} listo en ${Math.round((Date.now() - inicio) / 1000)} s.`);
+      await escucha();
+      espera = 0;
     } catch (e) {
-      log(`Trabajo ${t.id} con error: ${e.message}`);
-      await leadflow(`/trabajos/${t.id}`, { error: e.message }).catch(() => null);
+      espera = Math.min(espera ? espera * 2 : 5e3, 60e3); // sin red o LeadFlow caído: espera creciente
+      log(`Leti: ${e.message}. Reintento en ${Math.round(espera / 1000)} s.`);
+      await dormir(espera);
     }
   }
 }
@@ -118,9 +179,16 @@ process.on('SIGTERM', () => { log('Trabajador detenido.'); process.exit(0); });
 log(`Trabajador de IA ${VERSION} · LeadFlow: ${CONF.leadflow} · Ollama: ${CONF.ollama} · modelo: ${CONF.modelo}`);
 
 if (unaVez) {
-  try { await ciclo(); process.exit(0); } catch (e) { log(`Error: ${e.message}`); process.exit(1); }
+  try {
+    await ciclo();
+    log('Escuchando a Leti (hasta 25 s)…');
+    await escucha();
+    log('Escucha de Leti OK.');
+    process.exit(0);
+  } catch (e) { log(`Error: ${e.message}`); process.exit(1); }
 }
 
+escucharLeti(); // corre en paralelo, todo el día
 for (;;) {
   if (enHorario()) {
     try { await ciclo(); } catch (e) { log(`Error: ${e.message}`); }

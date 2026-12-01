@@ -1,10 +1,12 @@
 // PC de IA (nodo trabajador).
 //   /api/ia/estado                      → público, para el monitor: 503 si la PC no responde dentro del horario
 //   /api/ia/trabajador/...              → lo usa el programa de la PC, con su clave (Bearer)
+//   /api/plataforma/leti ...            → Leti, la asistente personal del consultor
 //   /api/plataforma/ia ...              → panel del consultor (se monta en el router de plataforma)
 import { Router } from 'express';
 import { limitador } from '../middleware/limitador.js';
 import * as nodo from '../services/nodoIA.js';
+import * as leti from '../services/leti.js';
 
 export const rutasIA = Router();
 
@@ -20,6 +22,11 @@ trabajador.post('/pedir', async (req, res) => {
   const n = await nodo.autenticarTrabajador(req);
   res.json(await nodo.pedir(n, req.body?.info));
 });
+// La PC queda escuchando a Leti: la respuesta llega apenas hay un mensaje (o vacía a los 25 s).
+trabajador.post('/escuchar', async (req, res) => {
+  const n = await nodo.autenticarTrabajador(req);
+  res.json(await nodo.escuchar(n, req.body?.info));
+});
 trabajador.post('/trabajos/:id', async (req, res) => {
   await nodo.autenticarTrabajador(req);
   res.json(await nodo.resultado(req.params.id, req.body || {}));
@@ -31,4 +38,12 @@ export function montarPanelIA(plataforma) {
   plataforma.get('/ia', async (_req, res) => res.json(await nodo.resumen()));
   plataforma.post('/ia/clave', async (_req, res) => res.json(await nodo.generarClave()));
   plataforma.put('/ia', async (req, res) => res.json(await nodo.configurar(req.body || {})));
+
+  // Leti, la asistente personal del consultor
+  plataforma.get('/leti', async (req, res) => res.json(await leti.estado(req.usuario)));
+  plataforma.put('/leti', async (req, res) => res.json(await leti.configurar(req.body || {})));
+  plataforma.post('/leti/mensajes', async (req, res) => res.status(201).json(await leti.enviar(req.usuario, req.body || {})));
+  plataforma.get('/leti/conversaciones/:id', async (req, res) => res.json(await leti.conversacion(req.usuario, req.params.id)));
+  plataforma.post('/leti/conversaciones/:id/reintentar', async (req, res) => res.json(await leti.reintentar(req.usuario, req.params.id)));
+  plataforma.delete('/leti/conversaciones/:id', async (req, res) => res.json(await leti.borrar(req.usuario, req.params.id)));
 }
