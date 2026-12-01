@@ -1,10 +1,10 @@
 // Ayudante de escritorio de Leti (LeadFlow · Revoluxia).
 //
-// Corre dentro de la sesión de Ubuntu del usuario (donde están Firefox y el audio) y ejecuta SOLO
+// Corre dentro de la sesión de Ubuntu del usuario (donde están el navegador y el audio) y ejecuta SOLO
 // las acciones de música de una lista cerrada. Lo llama el trabajador por un socket privado en
 // /run/user/<uid>/ (solo accesible por ese usuario). No abre puertos ni ejecuta comandos libres.
 //
-// Requisitos: Firefox, playerctl (sudo apt install playerctl) y PipeWire (wpctl, viene con Ubuntu).
+// Requisitos: Google Chrome (.deb, recomendado) o Firefox, playerctl (sudo apt install playerctl) y PipeWire (wpctl).
 // Uso: lo levanta el servicio de usuario leti-escritorio.service.
 
 import http from 'node:http';
@@ -13,16 +13,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.2.0';
-// Techo para el Firefox de la música: si se pasa, se frena o se cierra Firefox, no se cuelga la PC ni Leti.
+const VERSION = '1.3.1';
+// Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
 const SOCKET = path.join(RUNTIME, 'leti-escritorio.sock');
 const HOME = os.homedir();
+// Navegador para la música: Google Chrome (.deb) si está instalado, porque arranca mucho más rápido
+// que el Firefox snap con disco mecánico. Si no, Firefox. Se puede forzar con LETI_NAVEGADOR=firefox|chrome.
+const BINARIOS_CHROME = ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome'];
+const PEDIDO = process.env.LETI_NAVEGADOR || '';
+const CHROME = PEDIDO.toLowerCase() === 'firefox' ? null
+  : PEDIDO.startsWith('/') && fs.existsSync(PEDIDO) ? PEDIDO // ruta a otro Chrome o Chromium (no snap)
+    : BINARIOS_CHROME.find((b) => fs.existsSync(b)) || null;
+const NAVEGADOR = CHROME ? 'chrome' : 'firefox';
+// Perfil propio para la música (el nombre "leti-musica" identifica sus procesos).
 // Firefox de Ubuntu viene como snap: solo puede usar perfiles dentro de su carpeta.
-const PERFIL = fs.existsSync(path.join(HOME, 'snap', 'firefox'))
-  ? path.join(HOME, 'snap', 'firefox', 'common', 'leti-musica')
-  : path.join(HOME, '.leti-musica');
+const PERFIL = CHROME ? path.join(HOME, '.config', 'leti-musica-chrome')
+  : fs.existsSync(path.join(HOME, 'snap', 'firefox'))
+    ? path.join(HOME, 'snap', 'firefox', 'common', 'leti-musica')
+    : path.join(HOME, '.leti-musica');
 const URL_YTM = 'https://music.youtube.com';
 
 const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
@@ -36,6 +46,7 @@ function correr(cmd, args, { timeout = 15e3 } = {}) {
 /** Perfil de Firefox solo para la música: deja sonar sin un clic y abre los pedidos en la misma pestaña. */
 function prepararPerfil() {
   fs.mkdirSync(PERFIL, { recursive: true });
+  if (CHROME) return; // Chrome se configura con opciones al abrirlo
   const prefs = {
     'media.autoplay.default': 0,
     'media.autoplay.blocking_policy': 0,
@@ -103,22 +114,32 @@ async function abrir(url) {
   const habia = await cerrarMusica();
   prepararPerfil();
   // Se abre dentro de un grupo propio con límites; si Firefox (snap) se muda a otro, se limita ese después.
-  const args = ['--user', '--scope', '--collect', '--quiet', ...LIMITES.flatMap((l) => ['-p', l]), 'firefox', '--profile', PERFIL, url];
+  const comando = CHROME ? [CHROME,
+    `--user-data-dir=${PERFIL}`, `--app=${url}`, // una sola ventana, sin pestañas ni barras
+    '--autoplay-policy=no-user-gesture-required', // que suene sin un clic
+    '--no-first-run', '--no-default-browser-check', '--password-store=basic', // sin carteles ni pedido del llavero
+    '--renderer-process-limit=2', '--disk-cache-size=52428800', '--disable-features=Translate,MediaRouter,OptimizationHints',
+    '--enable-features=VaapiVideoDecodeLinuxGL,VaapiVideoDecoder', // video por hardware cuando haya
+  ] : ['firefox', '--profile', PERFIL, url];
+  const args = ['--user', '--scope', '--collect', '--quiet', ...LIMITES.flatMap((l) => ['-p', l]), ...comando];
   const hijo = spawn('systemd-run', args, { detached: true, stdio: 'ignore' });
   hijo.on('error', () => {
-    const directo = spawn('firefox', ['--profile', PERFIL, url], { detached: true, stdio: 'ignore' });
-    directo.on('error', (e) => log(`No se pudo abrir Firefox: ${e.message}`));
+    const directo = spawn(comando[0], comando.slice(1), { detached: true, stdio: 'ignore' });
+    directo.on('error', (e) => log(`No se pudo abrir el navegador: ${e.message}`));
     directo.unref();
   });
   hijo.unref();
   setTimeout(() => { aplicarLimites().catch((e) => log(`Límites: ${e.message}`)); }, 8000);
-  // Se espera a que Firefox esté corriendo antes de atender el próximo pedido.
+  // Se espera a que el navegador esté corriendo antes de atender el próximo pedido.
   for (let i = 0; i < 40 && !(await firefoxAbierto()); i += 1) await esperar(500);
+  if (!(await firefoxAbierto())) {
+    throw new Error(`No se pudo abrir ${CHROME ? 'Chrome' : 'Firefox'} en la PC${CHROME ? '' : ' (¿está instalado? Con Chrome instalado se usa Chrome)'}.`);
+  }
   return habia;
 }
 
 async function reproductor(orden) {
-  const r = await correr('playerctl', ['--player=firefox', orden]);
+  const r = await correr('playerctl', [`--player=${CHROME ? 'chromium,chrome' : 'firefox'}`, orden]);
   if (r.error) {
     if (r.error.code === 'ENOENT') throw new Error('Falta playerctl en la PC (sudo apt install playerctl).');
     throw new Error('No hay música sonando en la PC.');
@@ -142,7 +163,7 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
       await abrir(url);
       return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC.`;
     }
-    case 'abrir': await abrir(url || URL_YTM); return 'Abrí YouTube Music en la PC. Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".';
+    case 'abrir': await abrir(url || URL_YTM); return `Abrí YouTube Music en la PC (con ${NAVEGADOR === 'chrome' ? 'Chrome' : 'Firefox'}). Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".`;
     case 'pausa': await reproductor('pause'); return 'Pausé la música.';
     case 'seguir': await reproductor('play'); return 'Sigue la música.';
     case 'siguiente': await reproductor('next'); return 'Paso al siguiente tema.';
@@ -179,7 +200,7 @@ const servidor = http.createServer((req, res) => {
 });
 servidor.listen(SOCKET, () => {
   fs.chmodSync(SOCKET, 0o600);
-  log(`Ayudante de escritorio de Leti ${VERSION} escuchando en ${SOCKET} · perfil de música: ${PERFIL}`);
+  log(`Ayudante de escritorio de Leti ${VERSION} escuchando en ${SOCKET} · música con ${NAVEGADOR} · perfil: ${PERFIL}`);
 });
 const salir = () => { servidor.close(); try { fs.unlinkSync(SOCKET); } catch { /* ya no está */ } process.exit(0); };
 process.on('SIGTERM', salir);
