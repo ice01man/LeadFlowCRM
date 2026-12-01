@@ -44,9 +44,21 @@ microfono?.addEventListener('click', () => {
     entrada.value = [base, dicho.trim()].filter(Boolean).join(' ');
     ajustar();
   };
-  r.onerror = (ev) => { if (ev.error === 'not-allowed') aviso('Para dictar, permití el uso del micrófono en el navegador.', 'error'); };
+  r.onerror = (ev) => {
+    const motivos = {
+      'not-allowed': 'El micrófono está bloqueado. Permitilo en el candado de la barra de direcciones (o lo bloquea una política del equipo).',
+      'service-not-allowed': 'El navegador no permite usar el servicio de dictado en este equipo (puede ser una política de la empresa).',
+      network: 'El dictado no pudo conectarse con el servicio de voz del navegador (en Chrome, los servidores de Google). Puede estar bloqueado por la red o el antivirus.',
+      'audio-capture': 'No se encontró un micrófono en este dispositivo.',
+      'no-speech': 'No te escuché. Tocá "Dictar" y hablá de nuevo.',
+      'language-not-supported': 'El navegador no tiene dictado en español.',
+      aborted: '',
+    };
+    const texto = motivos[ev.error] ?? `No se pudo dictar (error: ${ev.error}).`;
+    if (texto) aviso(texto, 'error');
+  };
   r.onend = () => { escuchando = null; microfono.textContent = 'Dictar'; microfono.setAttribute('aria-pressed', 'false'); microfono.classList.remove('activo'); entrada.focus(); };
-  r.start();
+  try { r.start(); } catch (e) { aviso(`No se pudo iniciar el dictado: ${e.message}`, 'error'); return; }
   escuchando = r;
   microfono.textContent = 'Frenar';
   microfono.setAttribute('aria-pressed', 'true');
