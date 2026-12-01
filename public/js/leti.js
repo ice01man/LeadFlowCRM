@@ -67,9 +67,17 @@ microfono?.addEventListener('click', () => {
 
 // Leer en voz alta: también lo hace el navegador, con la voz en español que tenga instalada.
 const puedeHablar = 'speechSynthesis' in window;
+// Voces femeninas conocidas en español (Windows, Edge, Chrome, Android, Apple). Se prefieren en ese orden.
+const FEMENINAS = /elena|tomas?a|sabina|helena|laura|paulina|m[oó]nica|dalia|luc[ií]a|elvira|paloma|isabela|marisol|camila|valentina|francisca|catalina|ximena|larissa|google espa[nñ]ol/i;
+let vozElegida = '';
+try { vozElegida = localStorage.getItem('leti-voz') || ''; } catch { /* sin almacenamiento */ }
+const vocesEspanol = () => speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('es'));
 function vozEspanol() {
-  const voces = speechSynthesis.getVoices();
-  return voces.find((v) => v.lang === 'es-AR') || voces.find((v) => v.lang?.startsWith('es-') && /latin|419|US|MX/i.test(`${v.lang} ${v.name}`)) || voces.find((v) => v.lang?.startsWith('es'));
+  const voces = vocesEspanol();
+  if (vozElegida) { const v = voces.find((x) => x.name === vozElegida); if (v) return v; }
+  const femenina = (lista) => lista.find((v) => FEMENINAS.test(v.name));
+  return femenina(voces.filter((v) => v.lang === 'es-AR')) || femenina(voces.filter((v) => /es-(419|US|MX)/.test(v.lang))) || femenina(voces)
+    || voces.find((v) => v.lang === 'es-AR') || voces[0];
 }
 function textoPlano(t) { return String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim(); }
 function leer(texto, boton) {
@@ -216,6 +224,24 @@ borrar.addEventListener('click', () => conBoton(borrar, async () => {
   abrir(null);
 }));
 
+// Elegir la voz: se listan las voces en español que tiene este dispositivo (cambian según el navegador).
+const selectorVoz = el('select', { id: 'leti-voz' });
+function llenarVoces() {
+  const voces = vocesEspanol();
+  const automatica = vozEspanol();
+  poner(vaciar(selectorVoz),
+    el('option', { value: '' }, `Automática (femenina si hay)${automatica ? ` · ${automatica.name}` : ''}`),
+    voces.map((v) => el('option', { value: v.name, selected: v.name === vozElegida }, `${v.name} (${v.lang})`)));
+}
+if (puedeHablar) {
+  llenarVoces();
+  speechSynthesis.addEventListener?.('voiceschanged', llenarVoces);
+  selectorVoz.addEventListener('change', () => {
+    vozElegida = selectorVoz.value;
+    try { localStorage.setItem('leti-voz', vozElegida); } catch { /* sin almacenamiento */ }
+    leer('Hola, soy Leti. Así suena mi voz.');
+  });
+}
 const casillaLeer = el('input', { type: 'checkbox', id: 'leti-leer' });
 casillaLeer.checked = leerSolo;
 casillaLeer.addEventListener('change', () => {
@@ -228,6 +254,8 @@ poner(panelConv, listaConv,
     el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casillaLeer, 'Leer las respuestas en voz alta en este dispositivo') : null,
+    puedeHablar ? el('label', { for: 'leti-voz' }, 'Voz de Leti en este dispositivo') : null,
+    puedeHablar ? selectorVoz : null,
     Reconocimiento ? el('p', { class: 'suave chico-texto' }, 'El dictado y la voz los hace el navegador. En Chrome, el dictado pasa por los servidores de Google para convertir la voz en texto.') : null),
   zonaBorrar);
 
