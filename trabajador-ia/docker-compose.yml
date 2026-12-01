@@ -1,0 +1,13 @@
+# Ollama en Docker para la PC de IA. El puerto queda abierto solo para la propia PC (127.0.0.1):
+# Ollama no tiene contraseña y no debe quedar accesible desde la red ni desde internet.
+services:
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+volumes:
+  ollama:

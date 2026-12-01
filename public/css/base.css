@@ -421,3 +421,247 @@ button.ganar:hover { background: var(--ganado-suave); border-color: var(--ganado
 .info a:hover { text-decoration: underline; }
 .flujo + .tablero { margin-top: 4px; }
 .barra-movil button svg { width: 20px; height: 20px; display: block; }
+
+/* ---------- Diagnóstico de rentabilidad ---------- */
+.volver { font-size: .85rem; text-decoration: none; color: var(--suave); }
+.volver::before { content: "‹ "; }
+.volver:hover { color: var(--acento); }
+.zona-cliente { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.zona-cliente select { width: auto; min-width: 200px; }
+.diag-grilla { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1100px) { .diag-grilla { grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); } }
+.diag-form .seccion:first-child { margin-top: 16px; }
+.diag-resultados { margin-top: 16px; }
+@media (min-width: 1100px) { .diag-resultados { position: sticky; top: 16px; } }
+.par { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.par select { width: auto; }
+input.monto { font-variant-numeric: tabular-nums; }
+td input.monto { max-width: 160px; text-align: right; }
+.tabla-costos td:first-child input { min-width: 140px; }
+.tabla-costos tfoot td { border-top: 1px solid var(--borde-fuerte); font-weight: 600; }
+label.en-linea { margin: 0 0 0 8px; }
+.escenarios .acciones input { width: 80px; }
+.escenarios h3 { margin: 18px 0 6px; }
+
+.resultados-diag { display: flex; flex-direction: column; gap: 12px; }
+.resultado-espera { background: var(--panel); border: 1px dashed var(--borde-fuerte); border-radius: var(--radio-panel); padding: 22px; }
+.resultado-espera h2 { margin-bottom: 8px; }
+.equilibrio-hero {
+  background: var(--marca-noche); color: #fff; border-radius: var(--radio-panel); padding: 22px 22px 18px; display: flex; flex-direction: column;
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, .05) 0 2px, transparent 2px 10px);
+  background-size: 34% 100%; background-repeat: no-repeat; background-position: right;
+}
+.equilibrio-hero .que { color: #b9cbd6; font-size: .9rem; }
+.equilibrio-hero .cifra-grande { font-family: var(--fuente-titulos); font-size: clamp(2.2rem, 4vw, 3rem); font-weight: 750; letter-spacing: -0.03em; line-height: 1.05; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.equivale { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; border-top: 1px solid rgba(255, 255, 255, .15); margin-top: 14px; padding-top: 12px; }
+.equivale div { font-size: .78rem; color: #b9cbd6; }
+.equivale strong { display: block; color: #fff; font-family: var(--fuente-titulos); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.frase { margin: 0; font-size: .95rem; }
+.situacion, .bloque-res { background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio-panel); padding: 16px 18px; }
+.situacion .que, .bloque-res .que { display: block; color: var(--suave); font-size: .85rem; }
+.situacion strong, .bloque-res strong { display: block; font-family: var(--fuente-titulos); font-size: 1.3rem; line-height: 1.2; margin: 2px 0 6px; }
+.situacion p, .bloque-res p { margin: 0; font-size: .92rem; color: var(--suave); }
+.situacion.gana { border-left: 4px solid var(--ganado); }
+.situacion.gana strong { color: var(--ganado); }
+.situacion.pierde { border-left: 4px solid var(--vencido); background: var(--vencido-suave); }
+.situacion.pierde strong { color: var(--vencido); }
+.bloque-res.consultoria { border-left: 4px solid var(--acento); }
+
+/* Regla: dónde está el negocio respecto del equilibrio y de la meta */
+.regla-bloque { background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio-panel); padding: 10px 18px 12px; }
+.regla { position: relative; height: 62px; }
+.regla .pista { position: absolute; left: 0; right: 0; top: 24px; height: 12px; border-radius: 99px; background: var(--ganado-suave); border: 1px solid var(--borde); overflow: hidden; }
+.regla .zona-perdida { height: 100%; background: var(--vencido-suave); }
+.marca-regla { position: absolute; top: 0; transform: translateX(-50%); font-size: .72rem; font-weight: 700; white-space: nowrap; }
+.marca-regla::after { content: ""; position: absolute; left: 50%; top: 20px; width: 3px; height: 20px; margin-left: -1.5px; border-radius: 2px; }
+.marca-regla.eq { color: var(--vencido); }
+.marca-regla.eq::after { background: var(--vencido); }
+.marca-regla.meta { color: var(--ganado); }
+.marca-regla.meta::after { background: var(--ganado); }
+.marca-regla.hoy { top: 44px; color: var(--acento); }
+.marca-regla.hoy::after { top: -24px; width: 5px; margin-left: -2.5px; background: var(--acento); }
+.leyenda-regla { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .8rem; color: var(--suave); border-top: 1px solid var(--borde); padding-top: 8px; }
+.leyenda-regla strong { color: var(--texto); font-variant-numeric: tabular-nums; }
+.leyenda-regla i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.leyenda-regla .eq i { background: var(--vencido); }
+.leyenda-regla .meta i { background: var(--ganado); }
+.leyenda-regla .hoy i { background: var(--acento); }
+
+.veredicto { display: flex; flex-direction: column; background: var(--acento-suave); border-radius: var(--radio-panel); padding: 14px 18px; margin-top: 18px; }
+.veredicto .que { color: var(--suave); font-size: .85rem; }
+.veredicto strong { font-family: var(--fuente-titulos); font-size: 1.35rem; color: var(--acento); }
+.matriz td.negativo { color: var(--vencido); }
+.matriz td.elegida { font-weight: 700; background: var(--ganado-suave); color: var(--ganado); }
+.matriz td.elegida.negativo { color: var(--vencido); }
+.matriz .fila-ganadora td:first-child { font-weight: 700; color: var(--acento); }
+.matriz td { font-variant-numeric: tabular-nums; }
+
+.solo-impresion { display: none; }
+@media print {
+  @page { margin: 14mm; }
+  body, body.con-lateral { padding: 0; background: #fff; color: #000; }
+  .lateral, .barra-movil, .velo, .no-imprimir, #aviso, button { display: none !important; }
+  .solo-impresion { display: block; }
+  .contenedor, .contenedor.ancho { max-width: none; padding: 0; }
+  .cabecera-impresion { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--marca-primario); padding-bottom: 8px; margin-bottom: 10px; }
+  .cabecera-impresion img { height: 42px; }
+  .cabecera-impresion div { text-align: right; display: flex; flex-direction: column; }
+  .diag-grilla { display: block; }
+  .diag-resultados { position: static; }
+  .seccion, .situacion, .bloque-res, .equilibrio-hero, .veredicto { break-inside: avoid; }
+  .equilibrio-hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .datos-usados { border: 1px solid #ccc; border-radius: 8px; padding: 10px 14px; break-inside: avoid; }
+  .seccion { border: 0; padding: 0; margin-top: 18px; }
+  .matriz td.elegida, .situacion.pierde, .regla * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* ---------- Gráficos de línea (SVG) ---------- */
+.grafico {
+  margin: 0; background: var(--panel); border: 1px solid var(--borde); border-radius: var(--radio-panel); padding: 14px 16px 12px;
+  --serie-1: #257de0; --serie-2: #f47230; --serie-3: #00b894; --serie-4: #f2a600; --serie-5: #ee7fac; --serie-6: #008a17;
+  --neutra: #7d8b94; --zona-pierde: rgba(194, 58, 43, .13); --zona-gana: rgba(30, 138, 91, .14);
+}
+@media (prefers-color-scheme: dark) {
+  .grafico { --serie-1: #338ced; --serie-2: #e76624; --serie-3: #00a888; --serie-4: #d28e05; --serie-5: #e24d8b; --serie-6: #0aac23;
+    --neutra: #8ea0ab; --zona-pierde: rgba(235, 98, 99, .18); --zona-gana: rgba(10, 172, 35, .16); }
+}
+.grafico figcaption { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.grafico figcaption strong { font-family: var(--fuente-titulos); font-size: 1rem; }
+.zona-lienzo { position: relative; }
+.lienzo { width: 100%; height: auto; display: block; overflow: visible; font-family: var(--fuente-texto); }
+.lienzo .grilla { stroke: var(--borde); stroke-width: 1; }
+.lienzo .base { stroke: var(--borde-fuerte); stroke-width: 1.2; }
+.lienzo .eje { fill: var(--suave); font-size: 11px; }
+.lienzo .titulo-eje { font-weight: 600; }
+.lienzo .linea { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.lienzo .linea.punteada { stroke-dasharray: 6 5; stroke-width: 1.8; }
+.lienzo .s1 { stroke: var(--serie-1); } .lienzo .s2 { stroke: var(--serie-2); } .lienzo .s3 { stroke: var(--serie-3); }
+.lienzo .s4 { stroke: var(--serie-4); } .lienzo .s5 { stroke: var(--serie-5); } .lienzo .s6 { stroke: var(--serie-6); }
+.lienzo .neutra { stroke: var(--neutra); }
+.lienzo .punto { fill: var(--panel); stroke-width: 2.4; }
+.lienzo .zona-pierde { fill: var(--zona-pierde); }
+.lienzo .zona-gana { fill: var(--zona-gana); }
+.lienzo .zona-pierde.suave { opacity: .55; }
+.lienzo .texto-zona { font-size: 13px; font-weight: 700; }
+.lienzo .texto-zona.pierde { fill: var(--vencido); }
+.lienzo .texto-zona.gana { fill: var(--ganado); }
+.lienzo .rotulo { fill: var(--texto); font-size: 11.5px; font-weight: 600; }
+.lienzo .rotulo.fuerte { font-size: 12.5px; font-weight: 700; }
+.lienzo .punto-eq { fill: var(--panel); stroke: var(--texto); stroke-width: 2.5; }
+.lienzo .vertical { stroke: var(--texto); stroke-width: 1.4; stroke-dasharray: 3 4; }
+.lienzo .vertical.meta { stroke: var(--ganado); }
+.lienzo .rotulo-vertical { font-size: 11.5px; font-weight: 700; fill: var(--texto); }
+.lienzo .rotulo-vertical.meta { fill: var(--ganado); }
+.lienzo .guia { stroke: var(--suave); stroke-width: 1; }
+.lienzo .captura { fill: transparent; cursor: crosshair; }
+.lienzo .captura:focus { outline: none; }
+.lienzo .oculto { display: none; }
+.tip-grafico {
+  position: absolute; top: 8px; z-index: 2; pointer-events: none; min-width: 170px;
+  background: var(--panel); border: 1px solid var(--borde-fuerte); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); font-size: .82rem;
+}
+.fila-tip { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
+.fila-tip strong { font-variant-numeric: tabular-nums; }
+.fila-tip span { color: var(--suave); }
+.clave { display: inline-block; width: 16px; height: 0; border-top: 2.5px solid var(--neutra); vertical-align: middle; flex: 0 0 auto; }
+.clave.punteada { border-top-style: dashed; }
+.clave.s1 { border-color: var(--serie-1); } .clave.s2 { border-color: var(--serie-2); } .clave.s3 { border-color: var(--serie-3); }
+.clave.s4 { border-color: var(--serie-4); } .clave.s5 { border-color: var(--serie-5); } .clave.s6 { border-color: var(--serie-6); }
+.clave.neutra { border-color: var(--neutra); }
+.leyenda-grafico { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .8rem; color: var(--suave); margin-top: 6px; }
+.leyenda-grafico span { display: inline-flex; align-items: center; gap: 6px; }
+.tabla-grafico { border-top: 1px solid var(--borde); margin-top: 8px; padding: 8px 0 0; }
+.tabla-grafico summary { font-size: .82rem; font-weight: 600; color: var(--suave); }
+.escenarios .grafico { margin-top: 14px; max-width: 860px; }
+
+/* Diagnóstico: aviso, etapa y plan */
+.aviso-diag { background: var(--hoy-suave); border: 1px solid var(--hoy); border-radius: var(--radio-panel); padding: 12px 16px; }
+.aviso-diag strong { display: block; }
+.aviso-diag p { margin: 2px 0 0; font-size: .9rem; }
+.radios.etapa { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 4px; }
+.radios.etapa > span { margin-right: 8px; }
+.plan-rentable { border-left: 4px solid var(--ganado); }
+.plan-rentable p { margin: 4px 0; color: var(--texto); }
+.tabla-plan { margin: 10px 0 6px; font-size: .88rem; }
+.tabla-plan th { white-space: normal; }
+.tabla-plan td, .tabla-plan th { padding: 6px 8px; }
+.tabla-plan tr.actual td { font-weight: 700; background: var(--panel-2); }
+@media print {
+  .grafico, .plan-rentable, .aviso-diag { break-inside: avoid; }
+  .grafico { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .tabla-grafico { display: none; }
+}
+.lienzo .rotulo.suave { fill: var(--suave); font-weight: 500; }
+/* Historial de ventas */
+.lienzo .referencia { stroke-width: 1.6; stroke-dasharray: 5 4; }
+.lienzo .referencia.pierde { stroke: var(--vencido); }
+.lienzo .referencia.gana { stroke: var(--ganado); }
+.lienzo .rotulo-ref { font-size: 11.5px; font-weight: 700; }
+.lienzo .rotulo-ref.pierde { fill: var(--vencido); }
+.lienzo .rotulo-ref.gana { fill: var(--ganado); }
+.lienzo .eje.proyectado { font-style: italic; }
+.lienzo .punto.debajo { fill: var(--vencido-suave); }
+.lienzo .punto.proyectado { stroke-dasharray: 2 2; }
+.clave.pierde { border-color: var(--vencido); }
+.clave.gana { border-color: var(--ganado); }
+.historial-grilla { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1100px) { .historial-grilla { grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); } }
+.tabla-historial td input[type=month] { min-width: 150px; }
+.lectura-historial { margin: 12px 0 0; padding-left: 18px; }
+.lectura-historial li { margin: 4px 0; }
+.lectura-historial li.alerta-linea { color: var(--vencido); }
+.lectura-historial li.ok-linea { color: var(--ganado); }
+.usar-ventas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.usar-ventas button { margin: 0; width: auto; }
+@media print { .historial-grilla { display: block; } }
+.oculto-accesible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- Agentes (ARM) ---------- */
+.explicacion-arm { margin: 4px 0 14px; max-width: 72ch; color: var(--suave); }
+.pestanas { display: flex; gap: 4px; border-bottom: 1px solid var(--borde); margin-bottom: 16px; }
+.pestanas button { width: auto; margin: 0; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--suave); padding: 10px 14px; font-weight: 600; }
+.pestanas button.activa { color: var(--texto); border-bottom-color: var(--acento); }
+.pestanas button:hover { color: var(--texto); background: none; }
+.lista-acciones { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1100px) { .lista-acciones { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.accion { background: var(--panel); border: 1px solid var(--borde); border-left: 4px solid var(--acento); border-radius: var(--radio-panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.accion.tipo-enviar_mensaje { border-left-color: var(--ganado); }
+.accion.tipo-reprogramar_tarea { border-left-color: var(--hoy); }
+.accion header h3 { margin: 4px 0 2px; font-size: 1.02rem; }
+.chip-agente { font-size: .74rem; font-weight: 700; color: var(--suave); letter-spacing: .01em; }
+.accion .motivo { margin: 0; font-size: .88rem; color: var(--suave); }
+.accion .motivo a { white-space: nowrap; }
+.propuesta textarea { width: 100%; font-size: .92rem; line-height: 1.45; }
+.propuesta .canal { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: .85rem; }
+.etiqueta.ia { background: var(--acento-suave); color: var(--acento); border-color: transparent; }
+.etiqueta.mal { background: var(--vencido-suave); color: var(--vencido); border-color: transparent; }
+.grilla-tarea { display: grid; grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) auto; gap: 8px 12px; align-items: end; }
+.grilla-tarea .ancho-completo { grid-column: 1 / -1; margin: 0; }
+.etiqueta-campo { display: block; font-size: .82rem; font-weight: 600; margin-bottom: 4px; }
+@media (max-width: 640px) { .grilla-tarea { grid-template-columns: minmax(0, 1fr); } }
+.accion .acciones { margin: 0; }
+.rechazo { border-top: 1px dashed var(--borde-fuerte); padding-top: 10px; }
+.rechazo .par { grid-template-columns: 1fr auto; }
+.vacio-agentes { text-align: left; }
+.en-linea-check { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; margin-top: 8px; }
+.en-linea-check input { width: auto; margin: 0; }
+.aviso-agentes { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--acento-suave); border-radius: var(--radio-panel); padding: 12px 16px; margin-bottom: 16px; }
+.aviso-agentes strong { font-family: var(--fuente-titulos); }
+.aviso-agentes { text-decoration: none; color: var(--texto); } .aviso-agentes:hover { background: var(--acento-suave); filter: brightness(.97); }
+
+/* ---------- Agente IA (PC del consultor) ---------- */
+.semaforo-ia { text-decoration: none; color: var(--suave); margin-top: 4px; }
+.semaforo-ia:hover { color: var(--texto); text-decoration: underline; }
+.semaforo-ia::before { background: var(--tenue); }
+.semaforo-ia.rojo { color: var(--vencido); font-weight: 600; }
+.estado-ia { font-size: 1.02rem; margin: 6px 0 10px; }
+.estado-ia .semaforo-ia { font-size: .98rem; }
+.estado-ia .semaforo-ia::before { width: 12px; height: 12px; }
+.datos-ia { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 4px; font-size: .92rem; }
+.datos-ia dt { color: var(--suave); }
+.datos-ia dd { margin: 0; }
+.clave-ia { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88rem; }
+.url-monitor { display: inline-block; background: var(--panel-2); border: 1px solid var(--borde); border-radius: 6px; padding: 6px 10px; font-size: .88rem; word-break: break-all; }
+.alerta-ia { display: block; text-decoration: none; color: var(--texto); background: var(--vencido-suave); border: 1px solid var(--vencido); border-radius: var(--radio-panel); padding: 12px 16px; margin-bottom: 16px; }
+.alerta-ia strong { color: var(--vencido); }
+#ia h3 { margin-top: 18px; }

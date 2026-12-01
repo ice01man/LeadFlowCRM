@@ -1,0 +1,17 @@
+# Servicio de Linux (systemd) para el trabajador de IA de LeadFlow.
+# Reemplazá TU_USUARIO por tu usuario de Linux y copiá este archivo a /etc/systemd/system/
+[Unit]
+Description=Trabajador de IA de LeadFlow (Revoluxia)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=TU_USUARIO
+WorkingDirectory=/opt/leadflow-trabajador
+ExecStart=/usr/bin/env node /opt/leadflow-trabajador/trabajador.mjs
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

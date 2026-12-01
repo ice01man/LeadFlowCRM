@@ -12,6 +12,8 @@ import * as verticalC from '../controllers/verticalController.js';
 import * as configC from '../controllers/configController.js';
 import { crm } from './crm.js';
 import { plataforma, rutasConsultoria } from './consultoria.js';
+import { rutasAgentes } from './agentes.js';
+import { rutasIA, montarPanelIA } from './ia.js';
 
 export const api = Router();
 
@@ -70,5 +72,8 @@ api.use('/crm', crm);
 // Consultoría: panel de clientes, plan y bitácora
 api.use('/plataforma', plataforma);
 api.use('/consultoria', rutasConsultoria);
+api.use('/agentes', rutasAgentes);
+montarPanelIA(plataforma);
+api.use('/ia', rutasIA);
 
 api.use((_req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));

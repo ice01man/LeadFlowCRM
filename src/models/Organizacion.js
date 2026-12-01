@@ -12,6 +12,8 @@ const organizacionSchema = new mongoose.Schema({
   config: { type: esquemaConfig, default: undefined },
   plan: { type: String, enum: PLANES, default: 'prueba' },
   llmActivo: { type: Boolean, default: true }, // la organización puede apagar el LLM externo
+  // ARM: agentes de la organización. Autonomía por tipo de acción, reglas y última corrida (ver src/agentes/).
+  arm: { type: mongoose.Schema.Types.Mixed, default: undefined },
   activa: { type: Boolean, default: true },
 }, { timestamps: true });
 

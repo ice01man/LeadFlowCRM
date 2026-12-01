@@ -5,8 +5,11 @@ import * as tareas from './tareas.js';
 import * as contactos from './contactos.js';
 import * as actividades from './actividades.js';
 import { ROL } from '../config/roles.js';
+import { correrSiHaceFalta } from './agentes.js';
 
 export async function resumen(ctx) {
+  // El admin dispara la revisión de los agentes al entrar (si hace horas que no corren).
+  if (ctx.usuario.rol === ROL.ADMIN) await correrSiHaceFalta(ctx).catch(() => null);
   const hace30 = new Date(Date.now() - 30 * 864e5);
   const alcance = ctx.usuario.rol === ROL.VENDEDOR ? { owner: ctx.usuario.id } : {};
   const [pipeline, misTareas, dormidos, recientes, ganadas, totalContactos] = await Promise.all([
@@ -18,6 +21,8 @@ export async function resumen(ctx) {
     ctx.db.contactos.count({ ...alcance, activo: true }),
   ]);
   const paraHoy = [...misTareas.vencidas, ...misTareas.hoy];
+  // Acciones de los agentes para revisar: solo las ve quien las puede aprobar
+  const agentes = ctx.usuario.rol === ROL.ADMIN ? await ctx.db.acciones.count({ estado: 'pendiente' }) : 0;
   return {
     pipeline: {
       totales: pipeline.totales,
@@ -28,5 +33,6 @@ export async function resumen(ctx) {
     dormidos: { total: dormidos.total, lista: dormidos.items },
     actividad: recientes.items,
     contactos: totalContactos,
+    agentes,
   };
 }

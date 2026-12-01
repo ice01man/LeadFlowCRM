@@ -1,5 +1,6 @@
 // Rutas de consultoría.
 //   /api/plataforma/clientes          → panel "Mis clientes" (solo el consultor / superadmin)
+//   /api/plataforma/diagnosticos ...  → diagnósticos de rentabilidad de prospectos (solo el consultor)
 //   /api/consultoria/plan ...         → plan del cliente en el que se está trabajando
 //   /api/consultoria/bitacora ...     → bitácora privada del consultor
 import { Router } from 'express';
@@ -7,10 +8,18 @@ import { authRequired, requireOrganizacion, requireSuperadmin } from '../middlew
 import { contexto } from '../middleware/contexto.js';
 import * as consultoria from '../services/consultoria.js';
 import * as cobros from '../services/cobros.js';
+import * as diagnosticos from '../services/diagnosticos.js';
 
 export const plataforma = Router();
 plataforma.use(authRequired, requireSuperadmin);
 plataforma.get('/clientes', async (_req, res) => res.json(await consultoria.resumenClientes()));
+
+// Diagnósticos de rentabilidad (privados del consultor; el prospecto todavía no es cliente)
+plataforma.get('/diagnosticos', async (_req, res) => res.json(await diagnosticos.listar()));
+plataforma.post('/diagnosticos', async (req, res) => res.status(201).json(await diagnosticos.crear(req.body)));
+plataforma.get('/diagnosticos/:id', async (req, res) => res.json(await diagnosticos.obtener(req.params.id)));
+plataforma.put('/diagnosticos/:id', async (req, res) => res.json(await diagnosticos.actualizar(req.params.id, req.body)));
+plataforma.delete('/diagnosticos/:id', async (req, res) => res.json(await diagnosticos.borrar(req.params.id)));
 
 export const rutasConsultoria = Router();
 rutasConsultoria.use(authRequired, requireOrganizacion, contexto);

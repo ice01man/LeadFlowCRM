@@ -1,6 +1,7 @@
 // Consultoría: plan de trabajo por cliente, bitácora privada, métricas del CRM y panel "Mis clientes".
 // El plan lo edita solo el consultor (superadmin). El cliente lo ve en solo lectura y su admin marca las tareas que le tocan.
 import crypto from 'node:crypto';
+import { porOrganizacion as diagnosticosPorOrganizacion } from './diagnosticos.js';
 import { db } from '../store/index.js';
 import { ESTADOS_TAREA_PLAN, RESPONSABLES_PLAN } from '../models/PlanConsultoria.js';
 import { TIPOS_BITACORA } from '../models/Bitacora.js';
@@ -234,13 +235,18 @@ export async function borrarBitacora(ctx, id) {
 // ---------- Panel "Mis clientes" ----------
 
 export async function resumenClientes(ahora = new Date()) {
-  const orgs = await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 } });
+  const [orgs, diagnosticos] = await Promise.all([
+    db.plataforma.organizaciones.list({}, { sort: { nombre: 1 } }),
+    diagnosticosPorOrganizacion(),
+  ]);
   const clientes = await Promise.all(orgs.map(async (o) => {
     const repos = db.org(String(o._id));
-    const [metricas, plan] = await Promise.all([metricasCRM(repos, ahora), repos.planes.findOne({})]);
+    const [metricas, plan, accionesPendientes] = await Promise.all([metricasCRM(repos, ahora), repos.planes.findOne({}), repos.acciones.count({ estado: 'pendiente' })]);
     const c = await cobros.resumen(repos, plan, ahora);
     return {
+      accionesPendientes,
       cobros: { totales: c.totales, proximo: c.proximo, cantidad: c.items.length },
+      diagnosticoId: diagnosticos.get(String(o._id)) || null,
       _id: o._id, nombre: o.nombre, verticalCodigo: o.verticalCodigo, activa: o.activa, plan: o.plan,
       metricas, uso: semaforoUso(metricas.ultimaActividad, ahora),
       consultoria: plan ? { titulo: plan.titulo, fechaFin: plan.fechaFin, ...resumenPlan(plan, ahora) } : null,

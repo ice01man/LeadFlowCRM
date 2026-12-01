@@ -1,7 +1,8 @@
 // Pantalla del superadmin: organizaciones (clientes del SaaS) y plantillas de vertical.
-import { el, irA, poner, vaciar, sesion, barra, aviso, conBoton } from './ui.js';
+import { el, irA, poner, vaciar, sesion, barra, aviso, conBoton, parametro } from './ui.js';
 import { api } from './api.js';
 import { editorConfig, seccion } from './editorConfig.js';
+import { panelIA } from './agenteIA.js';
 
 const s = await sesion();
 if (!s.esSuperadmin) await irA('/inicio');
@@ -15,21 +16,35 @@ const listaOrgs = el('div', { class: 'tabla-scroll' });
 const listaVerticales = el('div');
 const altaPlantilla = el('div');
 const zonaEditor = el('div', { id: 'editor-plantilla' });
+const zonaIA = el('section', { class: 'seccion', id: 'ia' });
 const selectVertical = el('select', { id: 'org-vertical', name: 'verticalCodigo', required: true });
 
 poner(app, 
   el('h1', {}, 'Plataforma'),
-  el('p', { class: 'sub' }, 'Clientes del SaaS y plantillas de rubro.'),
+  el('p', { class: 'sub' }, 'Clientes del SaaS, plantillas de rubro y el Agente IA.'),
   seccionAlta(),
   el('section', { class: 'seccion' }, el('h2', {}, 'Organizaciones'), el('p', { class: 'sub' }, 'Suspender una organización corta el acceso de todos sus usuarios al instante.'), listaOrgs),
   el('section', { class: 'seccion', id: 'verticales' }, el('h2', {}, 'Plantillas de vertical'),
     el('p', { class: 'sub' }, 'Cada organización recibe una copia al darse de alta. Cambiar una plantilla no modifica a las organizaciones que ya la usan.'),
     altaPlantilla, listaVerticales),
   zonaEditor,
+  zonaIA,
 );
+panelIA(zonaIA).then(() => { if (location.hash === '#ia') zonaIA.scrollIntoView(); });
 
 let verticales = [];
+let diagnostico = parametro('diagnostico') ? await api('GET', `/plataforma/diagnosticos/${parametro('diagnostico')}`).catch(() => null) : null;
 await Promise.all([cargarVerticales(), cargarOrgs()]);
+if (diagnostico) {
+  // Viene de "Crear cliente con estos datos" en un diagnóstico: se completan los datos del prospecto.
+  const f = document.querySelector('#org-nombre').form.elements;
+  f.nombre.value = diagnostico.prospecto.nombre;
+  if (verticales.some((v) => v.codigo === diagnostico.prospecto.rubro && v.activo)) f.verticalCodigo.value = diagnostico.prospecto.rubro;
+  f.admNombre.value = diagnostico.prospecto.contacto || '';
+  f.admEmail.value = diagnostico.prospecto.email || '';
+  aviso(`Datos de "${diagnostico.prospecto.nombre}" cargados desde su diagnóstico. Completá la contraseña inicial.`);
+  f.admPass.focus();
+}
 if (location.hash === '#verticales') document.getElementById('verticales').scrollIntoView();
 
 // ---------- Alta ----------
@@ -62,7 +77,15 @@ function seccionAlta() {
         admin: { nombre: f.admNombre.value, email: f.admEmail.value, password: f.admPass.value },
       });
       form.reset();
-      aviso(`Organización "${r.organizacion.nombre}" creada. Su admin ya puede ingresar con ${r.admin.email}.`);
+      if (diagnostico) {
+        // El diagnóstico de la entrevista queda asociado al cliente nuevo.
+        await api('PUT', `/plataforma/diagnosticos/${diagnostico._id}`, { organizacionId: r.organizacion._id }).catch(() => null);
+        aviso(`Cliente "${r.organizacion.nombre}" creado con su diagnóstico. Su admin ya puede ingresar con ${r.admin.email}.`);
+        diagnostico = null;
+        history.replaceState(null, '', '/plataforma');
+      } else {
+        aviso(`Organización "${r.organizacion.nombre}" creada. Su admin ya puede ingresar con ${r.admin.email}.`);
+      }
       await cargarOrgs();
     });
   });

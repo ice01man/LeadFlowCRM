@@ -1,4 +1,4 @@
-// Roles de LeadFlow CRM. El alcance de cada uno está descripto en docs/arquitectura.md.
+// Roles de LeadFlow CRM. El alcance de cada uno está descripto en ARQUITECTURA.md.
 export const ROL = Object.freeze({
   SUPERADMIN: 'superadmin', // plataforma: organizaciones, plantillas de vertical, LLM global
   ADMIN: 'admin',           // su organización: usuarios, configuración, catálogo, importaciones

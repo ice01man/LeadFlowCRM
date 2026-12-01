@@ -1,6 +1,7 @@
 // "Mis clientes": panel del consultor con el estado de cada organización (plan, CRM y uso).
 import { el, irA, poner, vaciar, sesion, barra, aviso, moneda, fecha } from './ui.js';
 import { api } from './api.js';
+import { semaforoIA } from './agenteIA.js';
 
 const s = await sesion();
 if (!s.esSuperadmin) await irA('/inicio');
@@ -8,7 +9,7 @@ barra(s, '/clientes');
 
 const app = vaciar(document.getElementById('app'));
 const ESTADO_PLAN = { borrador: 'Propuesta en borrador', en_curso: 'Plan en curso', pausado: 'Plan pausado', finalizado: 'Plan finalizado' };
-const [{ clientes, cartera }, verticales] = await Promise.all([api('GET', '/plataforma/clientes'), api('GET', '/verticales')]);
+const [{ clientes, cartera }, verticales, estadoIA] = await Promise.all([api('GET', '/plataforma/clientes'), api('GET', '/verticales'), api('GET', '/plataforma/ia').catch(() => null)]);
 const dinero = (n, moneda) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(n || 0);
 const rubro = new Map(verticales.map((v) => [v.codigo, v.nombre]));
 
@@ -35,12 +36,14 @@ function tarjeta(c) {
       p.atrasadas ? el('div', { class: 'alerta' }, `${p.atrasadas} tarea${p.atrasadas === 1 ? '' : 's'} del plan atrasada${p.atrasadas === 1 ? '' : 's'}${p.atrasadasCliente ? ` (${p.atrasadasCliente} del cliente)` : ''}`) : null)
       : el('p', { class: 'suave' }, 'Sin plan de consultoría cargado.'),
     lineaCobros(c.cobros),
+    c.accionesPendientes ? el('div', { class: 'chico-texto' }, el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); ir(c._id, '/agentes'); } }, `${c.accionesPendientes} ${c.accionesPendientes === 1 ? 'acción' : 'acciones'} de los agentes para revisar`)) : null,
     el('div', { class: 'mini-metricas' },
       mini(String(m.contactos), 'contactos'), mini(String(m.clientes), 'clientes'), mini(String(m.oportunidadesAbiertas), 'oport. abiertas'),
       mini(moneda(m.valorAbierto), 'en juego'), mini(String(m.ganadas30), 'ganadas (30 d)'), mini(String(m.tareasVencidas), 'tareas vencidas')),
     el('div', { class: 'acciones' },
       el('button', { type: 'button', onclick: () => ir(c._id, '/plan') }, p ? 'Ver plan' : 'Cargar plan'),
-      el('button', { type: 'button', class: 'secundario', onclick: () => ir(c._id, '/inicio') }, 'Entrar al CRM')));
+      el('button', { type: 'button', class: 'secundario', onclick: () => ir(c._id, '/inicio') }, 'Entrar al CRM'),
+      c.diagnosticoId ? el('a', { class: 'boton secundario', href: `/diagnostico?id=${c.diagnosticoId}` }, 'Diagnóstico') : null));
 }
 
 function lineaCobros(cb) {
@@ -69,8 +72,10 @@ const enCurso = clientes.filter((c) => c.consultoria?.estado === 'en_curso').len
 const atrasos = clientes.reduce((a, c) => a + (c.consultoria?.atrasadas || 0), 0);
 poner(app,
   el('div', { class: 'encabezado' },
-    el('div', {}, el('h1', {}, 'Mis clientes'), el('p', { class: 'sub' }, `${clientes.length} organizaciones · ${enCurso} con plan en curso${atrasos ? ` · ${atrasos} tarea${atrasos === 1 ? '' : 's'} de plan atrasada${atrasos === 1 ? '' : 's'}` : ''}`)),
+    el('div', {}, el('h1', {}, 'Mis clientes'), el('p', { class: 'sub' }, `${clientes.length} organizaciones · ${enCurso} con plan en curso${atrasos ? ` · ${atrasos} tarea${atrasos === 1 ? '' : 's'} de plan atrasada${atrasos === 1 ? '' : 's'}` : ''}`),
+      estadoIA ? semaforoIA(estadoIA) : null),
     el('div', { class: 'acciones' }, el('a', { class: 'boton', href: '/plataforma' }, 'Nuevo cliente'))),
+  estadoIA?.estado === 'sin_conexion' ? el('a', { class: 'alerta-ia', href: '/plataforma#ia' }, el('strong', {}, 'El Agente IA no se comunica'), ` desde hace ${Math.floor((estadoIA.minutos ?? 0) / 60) ? `${Math.floor(estadoIA.minutos / 60)} h ` : ''}${(estadoIA.minutos ?? 0) % 60} min. Revisá que la PC esté encendida y con internet.`) : null,
   resumenCartera(),
   clientes.length ? el('div', { class: 'clientes-grilla' }, clientes.map(tarjeta)) : el('p', { class: 'vacio' }, 'Todavía no hay clientes. Creá el primero desde Plataforma.'),
 );
