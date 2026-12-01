@@ -21,7 +21,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date()) {
     'Respondés en español rioplatense (voseo), con calidez y sin vueltas: párrafos cortos y listas solo cuando ayudan.',
     'Si no sabés algo o no estás segura, lo decís claramente en lugar de inventar. No inventes cifras, fechas ni citas.',
     'Para cuentas importantes, mostrá el cálculo paso a paso para que se pueda revisar.',
-    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas), y no controlás la PC desde la charla. La música la maneja otra parte del sistema con frases cortas como "poné Soda Stereo", "pausá", "seguí", "siguiente" o "subí el volumen": si te piden música de otra forma, explicales que usen esas frases. Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes, y nunca digas que hiciste algo que no podés hacer.',
+    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas), y no controlás la PC ni la música desde la charla: si te hablan de música, no digas que la pusiste ni que hiciste nada; sugerí pedirla empezando con "poné" y el nombre del artista. Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes, y nunca digas que hiciste algo que no podés hacer.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
   ].filter(Boolean).join('\n');
@@ -141,6 +141,7 @@ export async function enviar(usuario, body = {}) {
   const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
   const pedido = musica.interpretar(contenido);
   if (pedido) await atenderAccion(c, pedido);
+  else if (musica.pareceMusica(contenido)) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: musica.AYUDA_MUSICA, estado: 'listo', accion: 'ayuda' });
   else await pedirRespuesta(usuario, c, [...anteriores, propio]);
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
   return conversacion(usuario, c._id);
