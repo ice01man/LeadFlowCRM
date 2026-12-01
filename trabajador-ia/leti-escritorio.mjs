@@ -13,7 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
+// Techo para el Firefox de la música: si se pasa, se frena o se cierra Firefox, no se cuelga la PC ni Leti.
+const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
 const SOCKET = path.join(RUNTIME, 'leti-escritorio.sock');
 const HOME = os.homedir();
@@ -44,6 +46,16 @@ function prepararPerfil() {
     'datareporting.policy.dataSubmissionPolicyBypassNotification': true,
     'browser.sessionstore.resume_from_crash': false,
     'browser.tabs.warnOnClose': false,
+    // Más liviano: sin AV1 (esta PC no lo decodifica por hardware), menos procesos y menos memoria.
+    'media.av1.enabled': false,
+    'dom.ipc.processCount': 1,
+    'dom.ipc.processCount.webIsolated': 1,
+    'fission.autostart': false,
+    'browser.tabs.unloadOnLowMemory': true,
+    'browser.sessionhistory.max_total_viewers': 0,
+    'browser.cache.memory.capacity': 32768,
+    'media.memory_cache_max_size': 16384,
+    'layers.acceleration.disabled': false,
   };
   const lineas = Object.entries(prefs).map(([k, v]) => `user_pref("${k}", ${JSON.stringify(v)});`);
   fs.writeFileSync(path.join(PERFIL, 'user.js'), `// Generado por leti-escritorio.mjs\n${lineas.join('\n')}\n`);
@@ -54,13 +66,35 @@ async function firefoxAbierto() {
   return !r.error && r.salida.length > 0;
 }
 
+/**
+ * Pone el techo de memoria y procesador al grupo de Linux (cgroup) donde quedó el Firefox de la música.
+ * Firefox de Ubuntu (snap) se mueve a su propio grupo al arrancar, por eso se busca después de abrirlo.
+ */
+async function aplicarLimites() {
+  const r = await correr('pgrep', ['-o', '-f', 'leti-musica']);
+  const pid = r.salida.split('\n')[0];
+  if (!pid) return;
+  let unidad = '';
+  try { unidad = path.basename(fs.readFileSync(`/proc/${pid}/cgroup`, 'utf8').trim().split('\n').pop().split('::').pop()); } catch { return; }
+  if (!unidad.endsWith('.scope')) return;
+  const s = await correr('systemctl', ['--user', 'set-property', '--runtime', unidad, ...LIMITES]);
+  log(s.error ? `No pude limitar ${unidad}: ${s.errores || s.error.message}` : `Límites aplicados a ${unidad}: ${LIMITES.join(' ')}`);
+}
+
 async function abrir(url) {
   if (url !== URL_YTM && !url.startsWith(`${URL_YTM}/`)) throw new Error('Solo se abren direcciones de YouTube Music.');
   const yaAbierto = await firefoxAbierto();
   if (!yaAbierto) prepararPerfil();
-  const hijo = spawn('firefox', ['--profile', PERFIL, url], { detached: true, stdio: 'ignore' });
-  hijo.on('error', (e) => log(`No se pudo abrir Firefox: ${e.message}`));
+  // Se abre dentro de un grupo propio con límites; si Firefox (snap) se muda a otro, se limita ese después.
+  const args = ['--user', '--scope', '--collect', '--quiet', ...LIMITES.flatMap((l) => ['-p', l]), 'firefox', '--profile', PERFIL, url];
+  const hijo = spawn('systemd-run', args, { detached: true, stdio: 'ignore' });
+  hijo.on('error', () => {
+    const directo = spawn('firefox', ['--profile', PERFIL, url], { detached: true, stdio: 'ignore' });
+    directo.on('error', (e) => log(`No se pudo abrir Firefox: ${e.message}`));
+    directo.unref();
+  });
   hijo.unref();
+  if (!yaAbierto) setTimeout(() => { aplicarLimites().catch((e) => log(`Límites: ${e.message}`)); }, 8000);
   return yaAbierto;
 }
 

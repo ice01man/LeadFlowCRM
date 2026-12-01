@@ -24,6 +24,17 @@ export function textoEstado(r) {
 }
 
 /** Chip con el semáforo. Lleva al panel de Plataforma. */
+/** "Memoria: 1,8 GB libres de 7,1 GB · Carga: 3,1 (4 núcleos)", con aviso si está al límite. */
+function textoRecursos(r) {
+  if (!r || r.memTotalMB == null) return '—';
+  const gb = (mb) => (mb / 1024).toLocaleString('es-AR', { maximumFractionDigits: 1 });
+  const partes = [`Memoria: ${gb(r.memDisponibleMB)} GB libres de ${gb(r.memTotalMB)} GB`];
+  if (r.swapUsadoMB > 256) partes.push(`swap ${gb(r.swapUsadoMB)} GB`);
+  if (r.carga != null) partes.push(`carga ${r.carga.toLocaleString('es-AR', { maximumFractionDigits: 1 })} (${r.nucleos} núcleos)`);
+  const apretada = r.memDisponibleMB < r.memTotalMB * 0.1 || (r.nucleos && r.carga > r.nucleos * 1.5);
+  return el('span', { class: apretada ? 'texto-alerta' : '' }, partes.join(' · ') + (apretada ? ' · La PC está al límite' : ''));
+}
+
 export function semaforoIA(r) {
   return el('a', { class: `semaforo semaforo-ia ${COLOR[r.estado] || ''}`, href: '/plataforma#ia', title: r.ultimoLatido ? `Última consulta: ${fechaHora(r.ultimoLatido)}` : '' }, textoEstado(r));
 }
@@ -70,6 +81,7 @@ export function panelIA(contenedor) {
           el('dt', {}, 'Modelo'), el('dd', {}, x.info?.modelo || '—'),
           el('dt', {}, 'Ollama'), el('dd', {}, x.info?.version ? (x.info.ollama ? 'Respondiendo' : 'No responde en la PC') : '—'),
           el('dt', {}, 'Trabajador'), el('dd', {}, x.info?.version ? `Versión ${x.info.version}${x.info.maquina ? ` en ${x.info.maquina}` : ''}` : '—'),
+          el('dt', {}, 'Recursos'), el('dd', {}, textoRecursos(x.info?.recursos)),
           el('dt', {}, 'Leti'), el('dd', {}, x.leti?.estado === 'disponible' ? el('a', { href: '/leti' }, 'Disponible (escuchando todo el día)') : (x.leti?.texto || '—')),
           el('dt', {}, 'Trabajos'), el('dd', {}, `${x.cola.pendientes} esperando · ${x.cola.tomados} en proceso · ${x.cola.hechos24} hechos y ${x.cola.errores24} con error en 24 h`)));
     }

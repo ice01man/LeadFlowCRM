@@ -9,5 +9,11 @@ services:
       - "127.0.0.1:11434:11434"
     volumes:
       - ollama:/root/.ollama
+    # Techo de recursos: deja un núcleo y memoria libres para Ubuntu y la música.
+    mem_limit: 4g
+    cpus: 3
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
 volumes:
   ollama:

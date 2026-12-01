@@ -722,3 +722,4 @@ label.en-linea { margin: 0 0 0 8px; }
 .leti-escuchar { display: inline; width: auto; margin: 0 0 0 8px; min-height: 0; font-family: var(--fuente-texto); font-weight: 500; font-size: .8rem; padding: 0; background: none; border: 0; color: var(--acento); cursor: pointer; text-decoration: underline; }
 .leti-casilla { display: flex !important; gap: 8px; align-items: center; color: var(--texto) !important; font-size: .85rem !important; margin-top: 12px !important; }
 .leti-casilla input { width: auto; margin: 0; }
+.texto-alerta { color: var(--vencido); font-weight: 600; }

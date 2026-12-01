@@ -162,11 +162,22 @@ export async function autenticarTrabajador(req) {
   return nodo;
 }
 
+const numero = (v, max) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(max, Math.round(Number(v) * 100) / 100)) : null);
 const limpiarInfo = (info = {}) => ({
   version: String(info.version || '').slice(0, 20),
   modelo: String(info.modelo || '').slice(0, 80),
   ollama: info.ollama === true,
   maquina: String(info.maquina || '').slice(0, 80),
+  // Recursos de la PC (solo números): memoria disponible y total, swap usado, carga del último minuto, núcleos.
+  ...(info.recursos && typeof info.recursos === 'object' ? {
+    recursos: {
+      memDisponibleMB: numero(info.recursos.memDisponibleMB, 1e7),
+      memTotalMB: numero(info.recursos.memTotalMB, 1e7),
+      swapUsadoMB: numero(info.recursos.swapUsadoMB, 1e7),
+      carga: numero(info.recursos.carga, 1000),
+      nucleos: numero(info.recursos.nucleos, 1024),
+    },
+  } : {}),
 });
 
 /**

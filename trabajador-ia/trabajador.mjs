@@ -16,7 +16,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -54,7 +54,17 @@ async function ollamaListo() {
   if (Date.now() - ollamaCache.cuando > 5 * 60e3 || !ollamaCache.ok) ollamaCache = { ok: await ollamaDisponible(), cuando: Date.now() };
   return ollamaCache.ok;
 }
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname() });
+/** Memoria y carga de la PC, para verlas en LeadFlow (Plataforma → Agente IA). */
+function recursos() {
+  const r = { carga: os.loadavg()[0], nucleos: os.cpus().length, memTotalMB: os.totalmem() / 2 ** 20, memDisponibleMB: os.freemem() / 2 ** 20, swapUsadoMB: null };
+  try {
+    const mi = Object.fromEntries(fs.readFileSync('/proc/meminfo', 'utf8').split('\n').map((l) => /^(\w+):\s+(\d+)/.exec(l)).filter(Boolean).map((m) => [m[1], Number(m[2]) / 1024]));
+    if (mi.MemAvailable) r.memDisponibleMB = mi.MemAvailable;
+    if (mi.SwapTotal != null) r.swapUsadoMB = mi.SwapTotal - (mi.SwapFree || 0);
+  } catch { /* no es Linux */ }
+  return r;
+}
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos() });
 
 async function ollamaDisponible() {
   try {
