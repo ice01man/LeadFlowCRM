@@ -20,6 +20,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date()) {
     'Respondés en español rioplatense (voseo), con calidez y sin vueltas: párrafos cortos y listas solo cuando ayudan.',
     'Si no sabés algo o no estás segura, lo decís claramente en lugar de inventar. No inventes cifras, fechas ni citas.',
     'Para cuentas importantes, mostrá el cálculo paso a paso para que se pueda revisar.',
+    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas). Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
   ].filter(Boolean).join('\n');

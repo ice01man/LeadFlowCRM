@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -77,6 +77,7 @@ async function redactar({ sistema, usuario, maxTokens }) {
     body: JSON.stringify({
       model: CONF.modelo,
       stream: false,
+      keep_alive: -1, // el modelo queda cargado: no se relee del disco en cada mensaje
       messages: [{ role: 'system', content: sistema || '' }, { role: 'user', content: usuario || '' }],
       options: { temperature: 0.4, num_predict: Math.min(Number(maxTokens) || 400, 1500) },
     }),
@@ -99,6 +100,7 @@ async function responderLeti({ sistema, mensajes, maxTokens }) {
     body: JSON.stringify({
       model: CONF.modelo,
       stream: false,
+      keep_alive: -1, // el modelo queda cargado: no se relee del disco en cada mensaje
       messages: [{ role: 'system', content: sistema || '' }, ...(Array.isArray(mensajes) ? mensajes : [])],
       options: { temperature: 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
     }),
@@ -161,7 +163,19 @@ async function escucha() {
   }
 }
 
+/** Carga el modelo en memoria al arrancar, para que el primer mensaje no espere la lectura del disco. */
+async function precargar() {
+  try {
+    const r = await fetch(`${CONF.ollama}/api/generate`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: CONF.modelo, keep_alive: -1 }), signal: AbortSignal.timeout(5 * 60e3),
+    });
+    if (r.ok) log(`Modelo ${CONF.modelo} cargado en memoria.`);
+  } catch (e) { log(`No se pudo precargar el modelo: ${e.message}`); }
+}
+
 async function escucharLeti() {
+  await precargar();
   let espera = 0;
   for (;;) {
     try {
