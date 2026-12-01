@@ -3,6 +3,7 @@
 import { db } from '../store/index.js';
 import { badRequest, noEncontrado, texto as validarTexto } from '../utils/errores.js';
 import * as nodo from './nodoIA.js';
+import * as musica from './musica.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -20,7 +21,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date()) {
     'Respondés en español rioplatense (voseo), con calidez y sin vueltas: párrafos cortos y listas solo cuando ayudan.',
     'Si no sabés algo o no estás segura, lo decís claramente en lugar de inventar. No inventes cifras, fechas ni citas.',
     'Para cuentas importantes, mostrá el cálculo paso a paso para que se pueda revisar.',
-    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas), y tampoco podés controlar la PC: no abrís programas, no ponés música ni hacés ninguna acción fuera del chat. Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes, y nunca digas que hiciste algo que no podés hacer.',
+    'Por ahora solo tenés esta conversación: NO tenés acceso a la agenda, el calendario, el correo, internet ni los datos de LeadFlow (clientes, tareas, ventas), y no controlás la PC desde la charla. La música la maneja otra parte del sistema con frases cortas como "poné Soda Stereo", "pausá", "seguí", "siguiente" o "subí el volumen": si te piden música de otra forma, explicales que usen esas frases. Si te piden algo de eso, decí que todavía no podés verlo y ofrecé ayudar con lo que te cuenten en el chat. Nunca inventes datos de la agenda ni de los clientes, y nunca digas que hiciste algo que no podés hacer.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
   ].filter(Boolean).join('\n');
@@ -50,6 +51,28 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta) => {
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
 nodo.alFallar(nodo.TIPO_LETI, mensajeFallido);
+
+// Acciones en la PC (música): la respuesta es el texto que devuelve la PC ("Listo, está sonando…").
+nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
+  const id = trabajo.ref?.mensajeId;
+  if (!id) return;
+  const m = await db.plataforma.letiMensajes.get(id);
+  if (m && m.estado === 'pendiente') await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta });
+});
+nodo.alFallar(nodo.TIPO_ACCION_PC, mensajeFallido);
+
+/** Pedido de música: se resuelve por código y lo ejecuta la PC. Devuelve true si el mensaje era eso. */
+async function atenderAccion(c, pedido) {
+  let preparado;
+  try { preparado = await musica.prepararAccion(pedido); } catch (e) { preparado = { respuesta: e.message }; }
+  if (preparado.respuesta) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: preparado.respuesta, estado: 'listo', accion: pedido.accion });
+    return;
+  }
+  const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: pedido.accion });
+  const trabajo = await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: preparado.entrada, ref: { mensajeId: String(m._id), conversacionId: String(c._id) } });
+  await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
+}
 
 export async function estado(usuario) {
   const n = await nodo.obtenerNodo();
@@ -116,7 +139,9 @@ export async function enviar(usuario, body = {}) {
   const anteriores = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
   if (anteriores.some((m) => m.estado === 'pendiente')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
   const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
-  await pedirRespuesta(usuario, c, [...anteriores, propio]);
+  const pedido = musica.interpretar(contenido);
+  if (pedido) await atenderAccion(c, pedido);
+  else await pedirRespuesta(usuario, c, [...anteriores, propio]);
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
   return conversacion(usuario, c._id);
 }
@@ -128,7 +153,9 @@ export async function reintentar(usuario, id) {
   const ultimo = mensajes[mensajes.length - 1];
   if (!ultimo || ultimo.rol !== 'leti' || ultimo.estado !== 'error') throw badRequest('No hay una respuesta fallida para reintentar.');
   await db.plataforma.letiMensajes.remove(ultimo._id);
-  await pedirRespuesta(usuario, c, mensajes.slice(0, -1));
+  const pedido = ultimo.accion ? musica.interpretar(mensajes.at(-2)?.texto || '') : null;
+  if (pedido) await atenderAccion(c, pedido);
+  else await pedirRespuesta(usuario, c, mensajes.slice(0, -1));
   return conversacion(usuario, c._id);
 }
 

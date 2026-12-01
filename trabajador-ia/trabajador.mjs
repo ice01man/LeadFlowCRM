@@ -12,10 +12,11 @@
 // Requiere Node 18 o superior. Sin dependencias.
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -111,6 +112,31 @@ async function responderLeti({ sistema, mensajes, maxTokens }) {
   return String(j.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
 }
 
+/**
+ * Acciones en la PC (música): las ejecuta el ayudante del escritorio (leti-escritorio.mjs), que corre
+ * dentro de la sesión del usuario, donde están Firefox y el audio. Hablan por un socket privado.
+ */
+function accionEnEscritorio(entrada) {
+  const socketPath = `${process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`}/leti-escritorio.sock`;
+  const cuerpo = JSON.stringify(entrada || {});
+  return new Promise((ok, mal) => {
+    const req = http.request({ socketPath, path: '/accion', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(cuerpo) }, timeout: 60e3 }, (res) => {
+      let datos = '';
+      res.on('data', (d) => { datos += d; });
+      res.on('end', () => {
+        let j = {};
+        try { j = JSON.parse(datos); } catch { /* respuesta inválida */ }
+        if (res.statusCode === 200 && j.texto) ok(j.texto);
+        else mal(new Error(j.error || `El ayudante del escritorio respondió ${res.statusCode}`));
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('El ayudante del escritorio no respondió a tiempo')));
+    req.on('error', (e) => mal(new Error(e.code === 'ENOENT' || e.code === 'ECONNREFUSED'
+      ? 'El ayudante del escritorio no está corriendo (¿la sesión de Ubuntu está iniciada?)' : e.message)));
+    req.end(cuerpo);
+  });
+}
+
 /** Resuelve un trabajo según su tipo y devuelve el resultado a LeadFlow. */
 async function resolver(t) {
   try {
@@ -118,10 +144,11 @@ async function resolver(t) {
     let texto;
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
     else if (t.tipo === 'leti_chat') texto = await responderLeti(t.entrada || {});
+    else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto });
-    log(`${t.tipo === 'leti_chat' ? 'Leti respondió' : 'Trabajo'} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
+    log(`${t.tipo === 'leti_chat' ? 'Leti respondió' : t.tipo === 'pc_accion' ? `Acción "${t.entrada?.accion}" hecha:` : 'Trabajo'} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
   } catch (e) {
     ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar
     log(`Trabajo ${t.id} con error: ${e.message}`);
@@ -157,8 +184,8 @@ async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
-    if (!ollama) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
-    log('Mensaje para Leti.');
+    if (!ollama && t.tipo === 'leti_chat') { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log(t.tipo === 'pc_accion' ? `Acción para la PC: ${t.entrada?.accion}.` : 'Mensaje para Leti.');
     await resolver(t);
   }
 }

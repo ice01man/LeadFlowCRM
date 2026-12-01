@@ -113,7 +113,7 @@ function burbuja(m) {
     const disponible = estado.leti.estado === 'disponible';
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-        disponible ? 'Pensando… en la PC puede tardar hasta un minuto.' : 'La PC no está conectada: Leti responde apenas vuelva.'));
+        !disponible ? 'La PC no está conectada: Leti responde apenas vuelva.' : m.accion ? 'Haciéndolo en la PC…' : 'Pensando… en la PC puede tardar hasta un minuto.'));
   }
   if (m.estado === 'error') {
     const reintentar = el('button', { type: 'button', class: 'secundario chico' }, 'Reintentar');

@@ -1,0 +1,19 @@
+# Ayudante de escritorio de Leti: música en la PC.
+# Es un servicio DE USUARIO (corre en tu sesión de Ubuntu, donde están Firefox y el audio).
+# Instalación (en la PC, como pauleta, sin sudo):
+#   mkdir -p ~/.config/systemd/user
+#   cp /opt/leadflow-trabajador/leti-escritorio.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now leti-escritorio
+[Unit]
+Description=Ayudante de escritorio de Leti (LeadFlow · Revoluxia)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/leadflow-trabajador/leti-escritorio.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

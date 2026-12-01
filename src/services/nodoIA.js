@@ -11,6 +11,8 @@ const RESERVA_MINUTOS = 15;      // si la PC tomó un trabajo y no respondió en
 const MAX_INTENTOS = 3;
 const MAX_POR_CONSULTA = 20;
 export const TIPO_LETI = 'leti_chat';
+export const TIPO_ACCION_PC = 'pc_accion';               // música y otras acciones de Leti en la PC
+const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC];       // lo que viaja por la escucha (al instante, sin horario)
 const RESERVA_LETI_MINUTOS = 5;  // una respuesta de Leti que la PC tomó y no devolvió se vuelve a ofrecer antes
 const ESPERA_ESCUCHA_MS = 25e3;  // cuánto queda abierta la consulta de la PC esperando un mensaje para Leti
 const LETI_DISPONIBLE_SEG = 90;  // si la PC escuchó hace menos que esto, Leti está disponible
@@ -176,7 +178,7 @@ export async function pedir(nodo, info, ahora = new Date()) {
   const configuracion = { horaInicio: nodo.horaInicio, horaFin: nodo.horaFin, cadaMinutos: nodo.cadaMinutos };
   if (nodo.activo === false) return { trabajos: [], configuracion };
   // Los mensajes para Leti van por la escucha, no por acá.
-  const trabajos = await tomarTrabajos({ tipo: { $ne: TIPO_LETI } }, RESERVA_MINUTOS, ahora);
+  const trabajos = await tomarTrabajos({ tipo: { $nin: TIPOS_ESCUCHA } }, RESERVA_MINUTOS, ahora);
   return { trabajos, configuracion };
 }
 
@@ -203,12 +205,12 @@ async function tomarTrabajos(filtro, reservaMinutos, ahora) {
 export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}) {
   const ahora = () => new Date();
   await db.plataforma.nodosIA.update(nodo._id, { ultimoLatido: ahora(), ultimaEscucha: ahora(), ...(info && typeof info === 'object' ? { info: limpiarInfo(info) } : {}) });
-  const filtro = { tipo: TIPO_LETI };
+  const filtro = { tipo: { $in: TIPOS_ESCUCHA } };
   let trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
   if (trabajos.length || esperaMs <= 0) return { trabajos };
   await new Promise((listo) => {
     const fin = () => { clearTimeout(reloj); avisos.off('trabajo', alAviso); listo(); };
-    const alAviso = (tipo) => { if (tipo === TIPO_LETI) fin(); };
+    const alAviso = (tipo) => { if (TIPOS_ESCUCHA.includes(tipo)) fin(); };
     const reloj = setTimeout(fin, esperaMs);
     avisos.on('trabajo', alAviso);
   });

@@ -1,0 +1,132 @@
+// Ayudante de escritorio de Leti (LeadFlow · Revoluxia).
+//
+// Corre dentro de la sesión de Ubuntu del usuario (donde están Firefox y el audio) y ejecuta SOLO
+// las acciones de música de una lista cerrada. Lo llama el trabajador por un socket privado en
+// /run/user/<uid>/ (solo accesible por ese usuario). No abre puertos ni ejecuta comandos libres.
+//
+// Requisitos: Firefox, playerctl (sudo apt install playerctl) y PipeWire (wpctl, viene con Ubuntu).
+// Uso: lo levanta el servicio de usuario leti-escritorio.service.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+
+const VERSION = '1.0.0';
+const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
+const SOCKET = path.join(RUNTIME, 'leti-escritorio.sock');
+const HOME = os.homedir();
+// Firefox de Ubuntu viene como snap: solo puede usar perfiles dentro de su carpeta.
+const PERFIL = fs.existsSync(path.join(HOME, 'snap', 'firefox'))
+  ? path.join(HOME, 'snap', 'firefox', 'common', 'leti-musica')
+  : path.join(HOME, '.leti-musica');
+const URL_YTM = 'https://music.youtube.com';
+
+const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
+
+function correr(cmd, args, { timeout = 15e3 } = {}) {
+  return new Promise((ok) => {
+    execFile(cmd, args, { timeout }, (error, stdout, stderr) => ok({ error, salida: String(stdout || '').trim(), errores: String(stderr || '').trim() }));
+  });
+}
+
+/** Perfil de Firefox solo para la música: deja sonar sin un clic y abre los pedidos en la misma pestaña. */
+function prepararPerfil() {
+  fs.mkdirSync(PERFIL, { recursive: true });
+  const prefs = {
+    'media.autoplay.default': 0,
+    'media.autoplay.blocking_policy': 0,
+    'browser.link.open_newwindow.override.external': 1,
+    'browser.shell.checkDefaultBrowser': false,
+    'browser.startup.homepage_override.mstone': 'ignore',
+    'browser.aboutwelcome.enabled': false,
+    'datareporting.policy.dataSubmissionPolicyBypassNotification': true,
+    'browser.sessionstore.resume_from_crash': false,
+    'browser.tabs.warnOnClose': false,
+  };
+  const lineas = Object.entries(prefs).map(([k, v]) => `user_pref("${k}", ${JSON.stringify(v)});`);
+  fs.writeFileSync(path.join(PERFIL, 'user.js'), `// Generado por leti-escritorio.mjs\n${lineas.join('\n')}\n`);
+}
+
+async function firefoxAbierto() {
+  const r = await correr('pgrep', ['-f', 'leti-musica']);
+  return !r.error && r.salida.length > 0;
+}
+
+async function abrir(url) {
+  if (url !== URL_YTM && !url.startsWith(`${URL_YTM}/`)) throw new Error('Solo se abren direcciones de YouTube Music.');
+  const yaAbierto = await firefoxAbierto();
+  if (!yaAbierto) prepararPerfil();
+  const hijo = spawn('firefox', ['--profile', PERFIL, url], { detached: true, stdio: 'ignore' });
+  hijo.on('error', (e) => log(`No se pudo abrir Firefox: ${e.message}`));
+  hijo.unref();
+  return yaAbierto;
+}
+
+async function reproductor(orden) {
+  const r = await correr('playerctl', ['--player=firefox', orden]);
+  if (r.error) {
+    if (r.error.code === 'ENOENT') throw new Error('Falta playerctl en la PC (sudo apt install playerctl).');
+    throw new Error('No hay música sonando en la PC.');
+  }
+}
+
+async function volumen(valor) {
+  const v = String(valor);
+  const arg = v.startsWith('+') ? `${v.slice(1)}%+` : v.startsWith('-') ? `${v.slice(1)}%-` : `${Math.max(0, Math.min(100, Number(v) || 0))}%`;
+  const r = await correr('wpctl', ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', arg]);
+  if (r.error) throw new Error('No pude cambiar el volumen (¿PipeWire está andando?).');
+  await correr('wpctl', ['set-mute', '@DEFAULT_AUDIO_SINK@', '0']);
+  const g = await correr('wpctl', ['get-volume', '@DEFAULT_AUDIO_SINK@']);
+  const m = /([\d.]+)/.exec(g.salida);
+  return m ? Math.round(Number(m[1]) * 100) : null;
+}
+
+async function ejecutar({ accion, url, titulo, valor } = {}) {
+  switch (accion) {
+    case 'poner': {
+      const habia = await abrir(url);
+      return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC.${habia ? '' : ' Firefox puede tardar unos segundos en abrir.'}`;
+    }
+    case 'abrir': await abrir(url || URL_YTM); return 'Abrí YouTube Music en la PC. Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".';
+    case 'pausa': await reproductor('pause'); return 'Pausé la música.';
+    case 'seguir': await reproductor('play'); return 'Sigue la música.';
+    case 'siguiente': await reproductor('next'); return 'Paso al siguiente tema.';
+    case 'anterior': await reproductor('previous'); return 'Vuelvo al tema anterior.';
+    case 'volumen': { const v = await volumen(valor); return v === null ? 'Listo, cambié el volumen.' : `Volumen al ${v}%.`; }
+    case 'cerrar': {
+      const r = await correr('pkill', ['-f', 'leti-musica']);
+      return r.error ? 'No había música abierta.' : 'Cerré YouTube Music en la PC.';
+    }
+    default: throw new Error(`Acción no permitida: ${accion}`);
+  }
+}
+
+// ---------- servidor en el socket privado ----------
+try { fs.unlinkSync(SOCKET); } catch { /* no existía */ }
+const servidor = http.createServer((req, res) => {
+  const responder = (codigo, obj) => { res.writeHead(codigo, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  if (req.method !== 'POST' || req.url !== '/accion') return responder(404, { error: 'No existe' });
+  let cuerpo = '';
+  req.on('data', (d) => { cuerpo += d; if (cuerpo.length > 10e3) req.destroy(); });
+  req.on('end', async () => {
+    let datos;
+    try { datos = JSON.parse(cuerpo || '{}'); } catch { return responder(400, { error: 'Pedido inválido' }); }
+    try {
+      const texto = await ejecutar(datos);
+      log(`${datos.accion}: ${texto}`);
+      responder(200, { texto });
+    } catch (e) {
+      log(`${datos.accion}: error: ${e.message}`);
+      responder(422, { error: e.message });
+    }
+  });
+});
+servidor.listen(SOCKET, () => {
+  fs.chmodSync(SOCKET, 0o600);
+  log(`Ayudante de escritorio de Leti ${VERSION} escuchando en ${SOCKET} · perfil de música: ${PERFIL}`);
+});
+const salir = () => { servidor.close(); try { fs.unlinkSync(SOCKET); } catch { /* ya no está */ } process.exit(0); };
+process.on('SIGTERM', salir);
+process.on('SIGINT', salir);
