@@ -120,7 +120,6 @@ function dibujarLista() {
 function burbuja(m) {
   if (m.rol === 'usuario') return el('div', { class: 'leti-msg propio' }, el('div', { class: 'leti-texto' }, m.texto));
   if (m.estado === 'pendiente') {
-    const disponible = estado.leti.estado === 'disponible';
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
         'Pensando…'));
@@ -139,8 +138,25 @@ function burbuja(m) {
   const fuentes = (m.fuentes || []).length
     ? el('p', { class: 'leti-fuentes' }, 'Fuentes: ', m.fuentes.map((f, i) => [i ? ' · ' : '', el('span', { title: f.materia }, `${f.archivo}${f.pagina ? `, p. ${f.pagina}` : ''}`)]).flat())
     : null;
+  // Leti propone algo en la PC y espera tu OK
+  let aprobar = null;
+  if (m.accion === 'pc_aprobar' && m.pcTareaId) {
+    const esComando = /```/.test(m.texto);
+    const aprender = el('input', { type: 'checkbox' });
+    const si = el('button', { type: 'button', class: 'chico' }, 'Hacelo');
+    const no = el('button', { type: 'button', class: 'secundario chico' }, 'No');
+    const decidir = (decision, boton) => conBoton(boton, async () => {
+      await api('POST', `/plataforma/leti/pc/${m.pcTareaId}`, { decision, aprender: aprender.checked });
+      actual = await api('GET', `/plataforma/leti/conversaciones/${actual.conversacion._id}`);
+      dibujarHilo();
+    });
+    si.addEventListener('click', () => decidir('aprobar', si));
+    no.addEventListener('click', () => decidir('rechazar', no));
+    aprobar = el('div', { class: 'acciones leti-aprobar' }, si, no,
+      esComando ? el('label', { class: 'leti-casilla' }, aprender, 'La próxima hacelo sola') : null);
+  }
   return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null, escuchar),
-    el('div', { class: 'leti-texto' }, textoRico(m.texto)), fuentes);
+    el('div', { class: 'leti-texto' }, textoRico(m.texto)), fuentes, aprobar);
 }
 
 function bienvenida() {

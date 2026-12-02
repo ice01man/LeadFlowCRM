@@ -1,0 +1,3 @@
+# Leti puede correr SOLO el script de mantenimiento como administrador, sin contraseña.
+# Instalación: ver TRABAJADOR-IA.md (se reemplaza USUARIO por tu usuario).
+USUARIO ALL=(root) NOPASSWD: /usr/local/sbin/leti-admin

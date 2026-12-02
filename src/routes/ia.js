@@ -9,6 +9,7 @@ import * as nodo from '../services/nodoIA.js';
 import * as leti from '../services/leti.js';
 import * as letiCRM from '../services/letiCRM.js';
 import * as letiFondo from '../services/letiFondo.js';
+import * as letiPC from '../services/letiPC.js';
 
 export const rutasIA = Router();
 
@@ -24,6 +25,7 @@ trabajador.post('/pedir', async (req, res) => {
   const n = await nodo.autenticarTrabajador(req);
   res.json(await nodo.pedir(n, req.body?.info));
   letiFondo.tick(); // de paso, Leti corre los agentes en las empresas que lo necesiten
+  letiPC.revisionDiaria().catch(() => {}); // y una vez por día revisa la PC
 });
 // La PC queda escuchando a Leti: la respuesta llega apenas hay un mensaje (o vacía a los 25 s).
 trabajador.post('/escuchar', async (req, res) => {
@@ -50,6 +52,10 @@ export function montarPanelIA(plataforma) {
   plataforma.post('/leti/conversaciones/:id/reintentar', async (req, res) => res.json(await leti.reintentar(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/recuerdos/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'recuerdos', req.params.id)));
   plataforma.delete('/leti/frases/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'frases', req.params.id)));
+  // La PC: aprobar o rechazar lo que propone Leti, historial y comandos aprendidos
+  plataforma.get('/leti/pc', async (req, res) => res.json(await letiPC.listar(req.usuario)));
+  plataforma.post('/leti/pc/:id', async (req, res) => res.json(await letiPC.decidir(req.usuario, req.params.id, req.body || {})));
+  plataforma.delete('/leti/pc/permisos/:id', async (req, res) => res.json(await letiPC.olvidarPermiso(req.usuario, req.params.id)));
   // Agenda personal del consultor
   plataforma.get('/leti/agenda', async (req, res) => res.json(await letiCRM.listarAgenda(req.usuario)));
   plataforma.post('/leti/agenda', async (req, res) => res.status(201).json(await letiCRM.crearItem(req.usuario, req.body || {})));

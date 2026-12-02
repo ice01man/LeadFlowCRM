@@ -15,6 +15,7 @@ const mensajeSchema = new Schema({
   fuentes: { type: [Schema.Types.Mixed], default: [] }, // fragmentos de la biblioteca que usó: { archivo, materia, pagina }              // si es un pedido a la PC (música): qué acción
   error: { type: String, default: '' },
   segundos: { type: Number, default: null },        // cuánto tardó la PC en responder
+  pcTareaId: { type: String, default: '' },          // si Leti propone algo en la PC y espera tu aprobación
 }, { timestamps: true, minimize: false });
 
 mensajeSchema.index({ conversacionId: 1, createdAt: 1 });

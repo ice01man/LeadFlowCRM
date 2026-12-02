@@ -1,0 +1,139 @@
+// Leti cuida la PC: revisiones, mantenimiento y comandos aprobados.
+// - Las acciones fijas están acá; las que necesitan administrador pasan por /usr/local/sbin/leti-admin
+//   (script de root con una lista cerrada de subcomandos, habilitado en sudo sin contraseña).
+// - Los comandos libres (los que propone Leti y aprobás vos) corren con tu usuario, SIN sudo, con tiempo
+//   máximo, y antes se revisan contra una lista de cosas prohibidas.
+import fs from 'node:fs';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+
+const ADMIN = '/usr/local/sbin/leti-admin';
+const UID = process.getuid();
+const ENV_USUARIO = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${UID}`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${UID}/bus` };
+
+function correr(cmd, args, { timeout = 60e3, env = process.env, shell = false } = {}) {
+  return new Promise((ok) => {
+    execFile(cmd, args, { timeout, env, maxBuffer: 20 * 2 ** 20, shell }, (error, stdout, stderr) => ok({
+      codigo: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+      salida: String(stdout || ''),
+      errores: String(stderr || ''),
+      noExiste: error?.code === 'ENOENT',
+      tiempo: error?.killed === true,
+    }));
+  });
+}
+const admin = async (sub, timeout = 20 * 60e3) => {
+  const r = await correr('sudo', ['-n', ADMIN, sub], { timeout });
+  if (/a password is required|no tty present|not allowed|may not run sudo/i.test(r.errores) || (r.codigo !== 0 && !fs.existsSync(ADMIN))) {
+    throw new Error('Falta instalar el permiso de mantenimiento (leti-admin). Ver los pasos de instalación.');
+  }
+  return r;
+};
+
+// ---------- Lo que nunca se ejecuta, ni con aprobación ----------
+const PROHIBIDO = [
+  /\brm\s+(-\w*\s+)*-\w*[rf]\w*\s+(-\w+\s+)*(\/|~|\$HOME|\/\*|\/srv\/compartido\/?(\s|$)|\/srv\/compartido\/(Resguardo|Biblioteca)\/?(\s|$))/i,
+  /\bmkfs|\bwipefs|\bfdisk|\bparted|\bsgdisk|\bdd\b[^|]*\bof=\/dev\//i,
+  />\s*\/dev\/(sd|nvme|hd)/i,
+  /\bchmod\s+(-\w+\s+)*-R\s+\S*\s+\/(\s|$)|\bchown\s+(-\w+\s+)*-R\s+\S+\s+\/(\s|$)/i,
+  /sudoers|\bvisudo\b|\/etc\/shadow|\bpasswd\b|\buserdel\b|\busermod\b/i,
+  /\bsudo\b|\bsu\s|\bpkexec\b/i,                                    // los comandos libres corren sin privilegios
+  /:\(\)\s*\{.*\};\s*:/,                                             // fork bomb
+  /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b/i,                 // bajar y ejecutar
+  /\b(nc|ncat|socat)\b.*\s-l/i, /\bufw\s+disable|\biptables\s+-F/i,  // abrir la PC a la red
+  /\b(shutdown|poweroff|halt|reboot)\b/i,                            // apagar/reiniciar: es otra acción, con aprobación
+];
+export function revisarComando(c) {
+  const t = String(c || '').trim();
+  if (!t) return 'El comando está vacío.';
+  if (t.length > 1000) return 'El comando es demasiado largo.';
+  const malo = PROHIBIDO.find((re) => re.test(t));
+  return malo ? 'Ese comando está en la lista de cosas que Leti nunca hace (puede romper la PC o abrirla a internet).' : null;
+}
+
+// ---------- Revisiones ----------
+
+function memoria() {
+  const m = Object.fromEntries(fs.readFileSync('/proc/meminfo', 'utf8').split('\n').map((l) => l.split(/:\s+/)).filter((x) => x[1]).map(([k, v]) => [k, parseInt(v, 10) * 1024]));
+  return { total: m.MemTotal, disponible: m.MemAvailable, swapTotal: m.SwapTotal, swapUsado: (m.SwapTotal || 0) - (m.SwapFree || 0) };
+}
+function temperatura() {
+  let max = null;
+  try {
+    for (const z of fs.readdirSync('/sys/class/thermal')) {
+      if (!z.startsWith('thermal_zone')) continue;
+      const v = Number(fs.readFileSync(`/sys/class/thermal/${z}/temp`, 'utf8')) / 1000;
+      if (Number.isFinite(v) && v > 0 && v < 130) max = Math.max(max ?? 0, v);
+    }
+  } catch { /* sin sensores */ }
+  return max;
+}
+async function discos() {
+  const r = await correr('df', ['-B1', '--output=target,size,used,avail', '-x', 'tmpfs', '-x', 'devtmpfs', '-x', 'squashfs', '-x', 'overlay', '-x', 'efivarfs']);
+  return r.salida.trim().split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 4 && !p[0].startsWith('/boot') && !p[0].startsWith('/snap'))
+    .map(([punto, total, usado, libre]) => ({ punto, total: Number(total), usado: Number(usado), libre: Number(libre) }));
+}
+async function servicios() {
+  const sistema = ['leadflow-trabajador', 'docker', 'smbd'];
+  const estado = {};
+  for (const s of sistema) estado[s] = (await correr('systemctl', ['is-active', s])).salida.trim() || 'desconocido';
+  estado['leti-escritorio'] = (await correr('systemctl', ['--user', 'is-active', 'leti-escritorio'], { env: ENV_USUARIO })).salida.trim() || 'desconocido';
+  try {
+    const r = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(4000) });
+    const j = await r.json();
+    estado.ollama = r.ok ? 'active' : 'failed';
+    estado.modelos = (j.models || []).map((x) => x.name);
+  } catch { estado.ollama = 'inactive'; estado.modelos = []; }
+  return estado;
+}
+async function procesos() {
+  const r = await correr('ps', ['-eo', 'comm,rss', '--sort=-rss', '--no-headers']);
+  const suma = new Map();
+  for (const l of r.salida.trim().split('\n')) {
+    const [nombre, rss] = l.trim().split(/\s+/);
+    if (nombre) suma.set(nombre, (suma.get(nombre) || 0) + Number(rss || 0) * 1024);
+  }
+  return [...suma].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([nombre, bytes]) => ({ nombre, bytes }));
+}
+async function actualizaciones() {
+  const r = await correr('apt', ['list', '--upgradable'], { timeout: 120e3 });
+  const lineas = r.salida.split('\n').filter((l) => l.includes('/'));
+  return { total: lineas.length, seguridad: lineas.filter((l) => /-security/.test(l)).length, ejemplos: lineas.slice(0, 5).map((l) => l.split('/')[0]) };
+}
+async function salud() {
+  const r = await admin('smart', 120e3);
+  return { texto: r.salida.slice(-3000) };
+}
+
+export async function estado() {
+  const [d, s, p, a] = await Promise.all([discos(), servicios(), procesos(), actualizaciones()]);
+  return { memoria: memoria(), carga: os.loadavg()[0], nucleos: os.cpus().length, temperatura: temperatura(), discos: d, servicios: s, procesos: p, actualizaciones: a, encendidaHace: os.uptime() };
+}
+
+// ---------- Ejecutar ----------
+
+/** Resuelve una acción de mantenimiento y devuelve un JSON (texto) con el resultado. */
+export async function accionPC({ accion, comando } = {}) {
+  const r = (datos) => JSON.stringify({ accion, ...datos });
+  switch (accion) {
+    case 'estado': return r(await estado());
+    case 'disco': return r({ discos: await discos(), salud: await salud().catch((e) => ({ error: e.message })) });
+    case 'servicios': return r({ servicios: await servicios() });
+    case 'actualizaciones': return r({ actualizaciones: await actualizaciones() });
+    case 'limpiar': { const x = await admin('limpiar'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
+    case 'seguridad': { const x = await admin('seguridad'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
+    case 'actualizar': { const x = await admin('actualizar'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
+    case 'reiniciar_ollama': { const x = await admin('reiniciar-ollama'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1500) }); }
+    case 'reiniciar_samba': { const x = await admin('reiniciar-samba'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1500) }); }
+    case 'reiniciar_trabajador': { const x = await admin('reiniciar-trabajador'); return r({ codigo: x.codigo, salida: 'El trabajador se reinicia en unos segundos.' + (x.errores ? ` ${x.errores.slice(-500)}` : '') }); }
+    case 'reiniciar_pc': { const x = await admin('reiniciar-pc'); return r({ codigo: x.codigo, salida: 'La PC se reinicia en 1 minuto.' + (x.errores ? ` ${x.errores.slice(-500)}` : '') }); }
+    case 'reiniciar_musica': { const x = await correr('systemctl', ['--user', 'restart', 'leti-escritorio'], { env: ENV_USUARIO }); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1000) }); }
+    case 'comando': {
+      const problema = revisarComando(comando);
+      if (problema) throw new Error(problema);
+      const x = await correr('bash', ['-c', String(comando)], { timeout: 120e3, env: ENV_USUARIO });
+      return r({ comando, codigo: x.codigo, tiempo: x.tiempo, salida: (x.salida + (x.errores ? `\n${x.errores}` : '')).slice(-3500) });
+    }
+    default: throw new Error(`Acción de PC desconocida: ${accion}`);
+  }
+}

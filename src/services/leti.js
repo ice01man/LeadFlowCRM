@@ -8,6 +8,7 @@ import * as recuerdos from './letiRecuerdos.js';
 import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
 import * as letiCRM from './letiCRM.js';
+import * as letiPC from './letiPC.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -61,6 +62,7 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
 // "¿Es un pedido de música?": si el modelo dice que sí, se ejecuta; si no, Leti responde como siempre.
 nodo.alResolver(nodo.TIPO_INTENCION, async (trabajo, respuesta) => {
   const r = trabajo.ref || {};
+  if (r.proponer) return letiPC.propuestaLista(r, respuesta); // Leti propuso un comando para la PC
   const m = r.mensajeId && await db.plataforma.letiMensajes.get(r.mensajeId);
   if (!m || m.estado !== 'pendiente') return;
   const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
@@ -135,6 +137,18 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
   // LeadFlow: "¿qué tengo hoy?", "¿cómo viene X?", "¿qué tengo para cobrar?" se responden por código.
   const nombresClientes = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   // Seguimientos de los agentes y agenda: "¿a quién contacto hoy?", "agendá …", "pasá la 2 al lunes".
+  // La PC: "¿cómo está la PC?", "limpiá la PC", "ejecutá: …", "en la PC, …"
+  const pedidoPC = letiPC.interpretar(contenido);
+  if (pedidoPC) {
+    const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'pc' });
+    try {
+      const r = await letiPC.atender(usuario, c, m._id, pedidoPC);
+      await db.plataforma.letiMensajes.update(m._id, { texto: r.texto, estado: r.estado, pcTareaId: r.pcTareaId || '', accion: r.accion || 'pc' });
+    } catch (e) {
+      await db.plataforma.letiMensajes.update(m._id, { texto: `No pude: ${e.message}`, estado: 'listo' });
+    }
+    return;
+  }
   const pedidoCRM = letiCRM.interpretar(contenido);
   if (pedidoCRM) {
     let texto;

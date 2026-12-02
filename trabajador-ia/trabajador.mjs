@@ -17,8 +17,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
+import { accionPC } from './pc.mjs';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -284,10 +285,11 @@ async function resolver(t) {
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
     else if (t.tipo === 'whatsapp_responder') texto = await responderWhatsapp(t.entrada || {});
+    else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {});
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
-    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:`, tarjeta_resumen: 'Resumen de tarjeta leído', catalogo: `Catálogo (${t.entrada?.accion})`, whatsapp_responder: 'WhatsApp respondido' }[t.tipo] || 'Trabajo';
+    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:`, tarjeta_resumen: 'Resumen de tarjeta leído', catalogo: `Catálogo (${t.entrada?.accion})`, whatsapp_responder: 'WhatsApp respondido', pc_sistema: `Mantenimiento (${t.entrada?.accion})` }[t.tipo] || 'Trabajo';
     log(`${que} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
   } catch (e) {
     ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar
