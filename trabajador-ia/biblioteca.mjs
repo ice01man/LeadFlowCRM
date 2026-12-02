@@ -12,7 +12,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
-const EXTENSIONES = new Set(['.pdf', '.txt', '.md']);
+const EXTENSIONES = new Set(['.pdf', '.txt', '.md', '.docx', '.doc', '.odt', '.pptx']);
+// Archivos que nunca se indexan: temporales de Office (~$...), ocultos y los que por el nombre guardan claves.
+const IGNORAR = /^~\$|^\.|recovery|backup[-_ ]?codes|codigos?[-_ ]de[-_ ]recuperacion|contrase(?:ñ|n)as?|passwords?|claves?\b|secret|token|\.env\b/i;
 const TAM_FRAGMENTO = 1100;   // caracteres por fragmento
 const SOLAPE = 150;           // repetición entre fragmentos para no cortar ideas
 const MAX_RESULTADOS = 4;
@@ -53,8 +55,8 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         if (e.name.startsWith('.')) continue;
         const ruta = path.join(dir, e.name);
-        if (e.isDirectory() && nivel < 4) recorrer(ruta, materia || e.name, nivel + 1);
-        else if (e.isFile() && EXTENSIONES.has(path.extname(e.name).toLowerCase())) {
+        if (e.isDirectory() && nivel < 8) recorrer(ruta, materia || e.name, nivel + 1);
+        else if (e.isFile() && EXTENSIONES.has(path.extname(e.name).toLowerCase()) && !IGNORAR.test(e.name)) {
           const st = fs.statSync(ruta);
           encontrados.push({ ruta, materia: materia || 'General', archivo: e.name, tam: st.size, mtime: st.mtimeMs });
         }
@@ -64,15 +66,44 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
     return encontrados;
   }
 
-  /** Texto por página. PDF: pdftotext separa las páginas con un salto de página. */
-  function extraer(ruta) {
+  // Corre un programa y devuelve lo que imprime (para unzip, catdoc y pdftotext).
+  const correr = (programa, args, paquete) => new Promise((ok, mal) => {
+    execFile(programa, args, { maxBuffer: 200 * 2 ** 20, timeout: 5 * 60e3, encoding: 'utf8' }, (error, stdout) => {
+      if (error) return mal(new Error(error.code === 'ENOENT' ? `Falta ${programa} (sudo apt install ${paquete})` : `No se pudo leer: ${error.message.split('\n')[0]}`));
+      ok(String(stdout));
+    });
+  });
+  // XML de Word, LibreOffice o PowerPoint → texto: cada párrafo en su línea.
+  const xmlATexto = (xml) => xml
+    .replace(/<w:tab\/>|<text:tab\/>/g, ' ')
+    .replace(/<\/(?:w:p|text:p|text:h|a:p)>|<w:br\/>|<text:line-break\/>/g, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
+  const enPaginas = (texto) => {
+    // Sin páginas reales: "páginas" de ~3000 caracteres para poder citar una ubicación.
+    const paginas = [];
+    for (let i = 0; i < texto.length; i += 3000) paginas.push(texto.slice(i, i + 3000));
+    return paginas;
+  };
+
+  /** Texto por página. PDF: pdftotext separa las páginas; PowerPoint: una página por diapositiva. */
+  async function extraer(ruta) {
     const ext = path.extname(ruta).toLowerCase();
+    if (ext === '.docx') return enPaginas(xmlATexto(await correr('unzip', ['-p', ruta, 'word/document.xml'], 'unzip')));
+    if (ext === '.odt') return enPaginas(xmlATexto(await correr('unzip', ['-p', ruta, 'content.xml'], 'unzip')));
+    if (ext === '.doc') return enPaginas(await correr('catdoc', ['-d', 'utf-8', '-w', ruta], 'catdoc'));
+    if (ext === '.pptx') {
+      const lista = await correr('unzip', ['-Z1', ruta], 'unzip');
+      const diapos = lista.split('\n').filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+        .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+      const paginas = [];
+      for (const d of diapos) paginas.push(xmlATexto(await correr('unzip', ['-p', ruta, d], 'unzip')));
+      return paginas;
+    }
     if (ext !== '.pdf') {
       const texto = fs.readFileSync(ruta, 'utf8');
       // Archivos de texto: "páginas" de ~3000 caracteres para poder citar una ubicación.
-      const paginas = [];
-      for (let i = 0; i < texto.length; i += 3000) paginas.push(texto.slice(i, i + 3000));
-      return Promise.resolve(paginas);
+      return enPaginas(texto);
     }
     return new Promise((ok, mal) => {
       execFile('pdftotext', ['-enc', 'UTF-8', ruta, '-'], { maxBuffer: 200 * 2 ** 20, timeout: 5 * 60e3 }, (error, stdout) => {

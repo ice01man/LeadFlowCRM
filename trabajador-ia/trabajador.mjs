@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
