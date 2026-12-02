@@ -30,10 +30,12 @@ export function crearApp() {
     },
   }));
   app.use(cors({ origin: CORS_ORIGIN.length ? CORS_ORIGIN : false }));
-  // JSON chico para todo, salvo la importación de CSV (que viaja como texto dentro del JSON).
+  // JSON chico para todo, salvo la importación de CSV y los resúmenes de tarjeta (el PDF va en base64 y la PC
+  // devuelve el texto leído).
   const jsonChico = express.json({ limit: '200kb' });
-  const jsonImportacion = express.json({ limit: '6mb' });
-  app.use((req, res, next) => (req.path.startsWith('/api/crm/importar') ? jsonImportacion : jsonChico)(req, res, next));
+  const jsonGrande = express.json({ limit: '8mb' });
+  const grande = (p) => p.startsWith('/api/crm/importar') || p === '/api/plataforma/finanzas/resumenes' || p.startsWith('/api/ia/trabajador/trabajos/');
+  app.use((req, res, next) => (grande(req.path) ? jsonGrande : jsonChico)(req, res, next));
 
   app.use('/api', api);
   app.use(express.static(join(RAIZ, 'public'), { extensions: ['html'] }));

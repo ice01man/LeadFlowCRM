@@ -729,3 +729,49 @@ label.en-linea { margin: 0 0 0 8px; }
 .leti-aprendido li { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .leti-aprendido li span { overflow-wrap: anywhere; }
 .leti-borrar { flex: none; width: auto; margin: 0; padding: 0; min-height: 0; background: none; border: 0; color: var(--vencido); font-size: .78rem; text-decoration: underline; cursor: pointer; }
+
+/* ---------- Finanzas ---------- */
+.navegar-mes { margin-top: 0; }
+.navegar-mes strong { min-width: 150px; text-align: center; }
+.barras-finanzas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.barras-finanzas li { display: grid; grid-template-columns: 110px 1fr 96px; gap: 10px; align-items: center; font-size: .9rem; }
+.barras-finanzas .num { text-align: right; }
+.seccion td .etiqueta { margin-left: 6px; }
+.barras-finanzas .pista { background: var(--panel-2); border-radius: 4px; height: 12px; overflow: hidden; }
+.barras-finanzas .barra { display: block; height: 100%; background: var(--serie-2, #f47230); border-radius: 0 4px 4px 0; }
+.barras-finanzas .num, .lista-fijos .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lista-fijos { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: .9rem; }
+.lista-fijos li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; }
+.lista-fijos li.inactivo { opacity: .55; }
+.fila-alta { display: grid; gap: 8px; grid-template-columns: 1fr; align-items: end; margin-bottom: 14px; }
+.fila-alta input, .fila-alta select { margin: 0; }
+.fila-alta button { margin: 0; }
+@media (min-width: 760px) {
+  .fila-alta { grid-template-columns: 1.6fr 1fr 1.3fr auto; }
+  .fila-alta.movimientos { grid-template-columns: 140px 110px 2fr 1.2fr 110px 1fr 80px auto; }
+}
+.texto-ganado { color: var(--ganado); }
+.lienzo .rotulo-ref.texto { fill: var(--texto); }
+.monto-mov { white-space: nowrap; }
+@media (max-width: 600px) { .col-categoria { display: none; } }
+
+/* ---------- Finanzas: resúmenes de tarjeta ---------- */
+.etiqueta.alerta { background: var(--hoy-suave); color: var(--hoy, #a86b00); border-color: transparent; }
+.lista-tarjetas { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.resumen-tarjeta { border: 1px solid var(--borde); border-radius: var(--radio-control, 8px); padding: 14px 16px; }
+.resumen-tarjeta h3 { margin: 0; font-size: 1rem; }
+.cabeza-tarjeta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cifras-tarjeta { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 12px 0; }
+.cifra-tarjeta { display: flex; flex-direction: column; }
+.cifra-tarjeta strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.cifra-tarjeta span { font-size: .82rem; }
+.revision-tarjeta { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.revision-tarjeta li { display: grid; grid-template-columns: 24px 1fr; gap: 10px; align-items: start; }
+.revision-tarjeta p { margin: 2px 0 0; font-size: .88rem; color: var(--suave); }
+.icono-rev { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .8rem; background: var(--panel-2); color: var(--suave); }
+.rev-ok .icono-rev { background: var(--ganado-suave); color: var(--ganado); }
+.rev-revisar .icono-rev { background: var(--hoy-suave); color: var(--hoy, #a86b00); }
+.grilla-tarjeta { display: grid; grid-template-columns: 1fr; gap: 4px 14px; }
+@media (min-width: 760px) { .grilla-tarjeta { grid-template-columns: repeat(3, 1fr); } .fila-alta.tarjeta-subir { grid-template-columns: 2fr 1.4fr auto; } }
+.campo-tarjeta { margin: 8px 0 0; }
+.campo-tarjeta input { margin-top: 4px; }

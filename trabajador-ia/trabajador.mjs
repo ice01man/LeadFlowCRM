@@ -16,8 +16,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
+import { execFile } from 'node:child_process';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -175,6 +176,35 @@ function accionEnEscritorio(entrada) {
   });
 }
 
+/**
+ * Resumen de tarjeta: lee el PDF con pdftotext (manteniendo las columnas) y tapa los números de tarjeta,
+ * de cuenta, CUIT y DNI antes de devolver el texto. El PDF se escribe en un archivo temporal privado y se borra.
+ */
+export function taparDatos(texto) {
+  return String(texto)
+    .replace(/\b(?:\d[ -]?){12,15}(\d{4})\b/g, 'XXXX XXXX XXXX $1')          // tarjetas
+    .replace(/\b\d{2}-?\d{8}-?\d\b/g, 'XX-XXXXXXXX-X')                       // CUIT / CUIL
+    .replace(/(DNI|D\.N\.I\.?|DOCUMENTO)(\s*(?:N[°ºo.]*)?\s*:?\s*)[\d.]{7,10}/gi, '$1$2XXXXXXXX')
+    .replace(/((?:CUENTA|CTA\.?|SOCIO)\s*(?:N[°ºo.]*)?\s*:?\s*)\d{6,}/gi, '$1XXXXXXXX');
+}
+async function leerResumenTarjeta({ pdf, clave }) {
+  if (!pdf) throw new Error('No llegó el PDF');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leti-tarjeta-'));
+  const archivo = path.join(dir, 'resumen.pdf');
+  try {
+    fs.writeFileSync(archivo, Buffer.from(pdf, 'base64'), { mode: 0o600 });
+    const args = ['-layout', '-enc', 'UTF-8', ...(clave ? ['-upw', String(clave)] : []), archivo, '-'];
+    const texto = await new Promise((ok, mal) => execFile('pdftotext', args, { maxBuffer: 50 * 2 ** 20, timeout: 2 * 60e3 }, (error, stdout, stderr) => {
+      if (error) return mal(new Error(error.code === 'ENOENT' ? 'Falta pdftotext (sudo apt install poppler-utils)' : /password|Incorrect/i.test(`${stderr}`) ? 'El PDF tiene contraseña (password)' : `${stderr || error.message}`.split('\n')[0]));
+      ok(stdout);
+    }));
+    if (!texto.trim()) throw new Error('El PDF no tiene texto (puede ser una imagen escaneada)');
+    return taparDatos(texto).slice(0, 190000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Resuelve un trabajo según su tipo y devuelve el resultado a LeadFlow. */
 async function resolver(t) {
   try {
@@ -184,10 +214,11 @@ async function resolver(t) {
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
     else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
+    else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
-    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:` }[t.tipo] || 'Trabajo';
+    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:`, tarjeta_resumen: 'Resumen de tarjeta leído' }[t.tipo] || 'Trabajo';
     log(`${que} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
   } catch (e) {
     ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar

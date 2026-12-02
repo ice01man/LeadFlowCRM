@@ -86,6 +86,13 @@ export async function iniciarStore() {
     db.plataforma.letiMensajes = repoMongo(LetiMensaje);
     db.plataforma.letiRecuerdos = repoMongo(LetiRecuerdo);
     db.plataforma.letiFrases = repoMongo(LetiFrase);
+    const FinanzaMovimiento = (await import('../models/FinanzaMovimiento.js')).default;
+    const FinanzaFijo = (await import('../models/FinanzaFijo.js')).default;
+    const FinanzaResumen = (await import('../models/FinanzaResumen.js')).default;
+    await Promise.all([FinanzaMovimiento.init(), FinanzaFijo.init(), FinanzaResumen.init()]);
+    db.plataforma.finanzasMovimientos = repoMongo(FinanzaMovimiento);
+    db.plataforma.finanzasFijos = repoMongo(FinanzaFijo);
+    db.plataforma.finanzasResumenes = repoMongo(FinanzaResumen);
   } else {
     db.plataforma.organizaciones = repoMemoria({ unique: ['nombre'], defaults: { cuit: '', verticalCodigo: '', plan: 'prueba', llmActivo: true, activa: true } });
     db.plataforma.usuarios = repoMemoria({ unique: ['email'], defaults: { telefono: '', activo: true, organizacionId: null } });
@@ -97,6 +104,9 @@ export async function iniciarStore() {
     db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', accion: '', fuentes: [], error: '', segundos: null } });
     db.plataforma.letiRecuerdos = repoMemoria({ defaults: {} });
     db.plataforma.letiFrases = repoMemoria({ defaults: { ejemplo: '', pedido: {}, usos: 1, ultimoUso: null } });
+    db.plataforma.finanzasMovimientos = repoMemoria({ defaults: { naturaleza: 'variable', categoria: 'Otros', moneda: 'ARS', origen: 'manual' } });
+    db.plataforma.finanzasFijos = repoMemoria({ defaults: { categoria: 'Otros', moneda: 'ARS', activo: true } });
+    db.plataforma.finanzasResumenes = repoMemoria({ defaults: { estado: 'listo', archivo: '', marca: '', banco: '', montos: {}, usd: {}, tasas: {}, fechas: {}, encontrados: [], revision: [], error: '', cargado: '', movimientos: [], trabajoId: null } });
     db._negocio.acciones = repoMemoria({ defaults: { motivo: '', prioridad: 0, entidad: {}, propuesta: {}, editada: false, automatica: false, estado: 'pendiente', motivoRechazo: '', resultado: null, resueltaPor: '', resueltaEn: null, eventos: [] } });
     db._negocio.empresas = repoMemoria({ defaults: { cuit: '', segmento: '', direccion: '', municipio: '', localidad: '', telefono: '', sitioWeb: '', notas: '', busqueda: '', activa: true } });
     db._negocio.contactos = repoMemoria({ defaults: { empresaId: null, empresaNombre: '', owner: null, apellido: '', email: '', telefono: '', telefonoNormalizado: '', cargo: '', segmento: '', direccion: '', municipio: '', localidad: '', lifecycleStage: 'lead', etiquetas: [], notas: '', origen: 'manual', scoreBANT: 0, scoreIA: 0, scoreChurn: 0, fechaUltimaInteraccion: null, fechaUltimaCompra: null, busqueda: '', activo: true } });

@@ -14,6 +14,7 @@ import { crm } from './crm.js';
 import { plataforma, rutasConsultoria } from './consultoria.js';
 import { rutasAgentes } from './agentes.js';
 import { rutasIA, montarPanelIA } from './ia.js';
+import { montarFinanzas } from './finanzas.js';
 
 export const api = Router();
 
@@ -74,6 +75,7 @@ api.use('/plataforma', plataforma);
 api.use('/consultoria', rutasConsultoria);
 api.use('/agentes', rutasAgentes);
 montarPanelIA(plataforma);
+montarFinanzas(plataforma);
 api.use('/ia', rutasIA);
 
 api.use((_req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));

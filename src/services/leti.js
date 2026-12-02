@@ -5,6 +5,8 @@ import { badRequest, noEncontrado, texto as validarTexto } from '../utils/errore
 import * as nodo from './nodoIA.js';
 import * as musica from './musica.js';
 import * as recuerdos from './letiRecuerdos.js';
+import * as leadflow from './letiLeadflow.js';
+import * as letiFinanzas from './letiFinanzas.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -21,7 +23,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
     `Sos Leti, la asistente personal de ${nombre} (consultor de Revoluxia). Sos cálida, cercana y con buena onda, como una compañera de trabajo que lo conoce: le hablás de vos, en rioplatense, y de vez en cuando lo llamás por su nombre.`,
     'Respondés claro y sin vueltas: párrafos cortos, listas solo cuando ayudan. Si la charla es casual, contestás casual y breve.',
     'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
-    'Por ahora solo ves esta conversación: todavía no tenés la agenda, el correo, internet ni los datos de LeadFlow. Si te los piden, decilo con naturalidad y ofrecé ayudar con lo que te cuenten.',
+    'No tenés acceso a internet, al correo ni al calendario. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
@@ -118,6 +120,25 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'recuerdo' });
     return;
   }
+  // Finanzas: "gasté 15000 en el super", "¿cómo vengo este mes?" se resuelven por código.
+  const pedidoFin = letiFinanzas.interpretar(contenido);
+  if (pedidoFin) {
+    const texto = await letiFinanzas.atender(usuario, pedidoFin);
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'finanzas' });
+    return;
+  }
+  // LeadFlow: "¿qué tengo hoy?", "¿cómo viene X?", "¿qué tengo para cobrar?" se responden por código.
+  const nombresClientes = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
+  const pedidoLF = leadflow.interpretar(contenido, nombresClientes);
+  if (pedidoLF && pedidoLF.tipo !== 'contexto') {
+    const clientes = await leadflow.datosConsultor();
+    const nombre = (usuario.nombre || '').split(/\s+/)[0];
+    const texto = pedidoLF.tipo === 'dia' ? leadflow.textoDia(nombre, clientes)
+      : pedidoLF.tipo === 'cobros' ? leadflow.textoCobros(clientes)
+        : (() => { const cl = clientes.find((x) => x.nombre === pedidoLF.cliente); return cl ? leadflow.textoCliente(cl) : `${pedidoLF.cliente} no está activo en LeadFlow.`; })();
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'leadflow' });
+    return;
+  }
   const exacto = musica.interpretar(contenido) || await recuerdos.buscarFrase(usuario.id, contenido);
   if (exacto) return atenderAccion(c, exacto);
   const reciente = musicaReciente(mensajes);
@@ -135,7 +156,13 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
     return;
   }
-  return pedirRespuesta(usuario, c, mensajes, { biblioteca });
+  // Pregunta abierta sobre los clientes: la IA responde con el resumen de datos de LeadFlow.
+  const partes = [];
+  if (pedidoLF?.tipo === 'contexto') partes.push(leadflow.contextoParaIA(await leadflow.datosConsultor()));
+  const normal = contenido.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (letiFinanzas.PREGUNTA_ABIERTA.test(normal)) partes.push(`Finanzas personales del mes:\n${await letiFinanzas.contexto(usuario)}`);
+  const contexto = partes.join('\n\n');
+  return pedirRespuesta(usuario, c, mensajes, { biblioteca, contexto });
 }
 
 export async function estado(usuario) {
@@ -194,15 +221,16 @@ async function nodoConfigurado() {
 
 const limpiarBiblioteca = (b) => (b === 'no' || b === 'auto' ? b : (typeof b === 'string' && b.trim() ? b.trim().slice(0, 80) : 'auto'));
 
-async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null } = {}) {
+async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null, contexto = '' } = {}) {
   const n = await nodoConfigurado();
   const memoria = (await recuerdos.listarRecuerdos(usuario.id)).map((r) => r.texto);
+  const datosLeadflow = contexto ? `\n\nDatos de hoy de LeadFlow y de sus finanzas (para hablar de clientes, tareas, cobros o plata usá SOLO estos datos; si algo no está, decí que no lo tenés; no hagas cuentas nuevas):\n${contexto.slice(0, 5000)}` : '';
   const respuesta = await mensajeLeti(c, mensajeId, { texto: '', estado: 'pendiente', accion: '' });
   const pregunta = [...mensajes].reverse().find((m) => m.rol === 'usuario')?.texto || '';
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,
     entrada: {
-      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria),
+      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow,
       mensajes: historial(mensajes),
       maxTokens: MAX_TOKENS_RESPUESTA,
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
@@ -216,7 +244,11 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
 
 export async function enviar(usuario, body = {}) {
   const contenido = validarTexto(body.texto, 'El mensaje', { max: MAX_CARACTERES_MENSAJE });
-  await nodoConfigurado(); // antes de guardar nada
+  // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
+  const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
+  const lf = leadflow.interpretar(contenido, nombres);
+  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || (lf && lf.tipo !== 'contexto');
+  if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);
   else {

@@ -313,3 +313,79 @@ export function graficoHistorial(h, r, dinero) {
   tapa.addEventListener('blur', esconder);
   return caja;
 }
+
+/**
+ * Finanzas: ingresos y gastos mes a mes (últimos 12) y la proyección de los 3 siguientes,
+ * con la línea de "lo que necesitás ingresar" como referencia.
+ * f: resumen de /plataforma/finanzas. dinero: formateador de montos.
+ */
+export function graficoFinanzas(f, dinero) {
+  const W = 620, H = 290, M = { l: 58, r: 84, t: 16, b: 40 };
+  const primero = f.historial.findIndex((h) => h.conDatos);
+  const reales = f.historial.slice(primero < 0 ? f.historial.length - 1 : primero);
+  const todos = [...reales.map((m) => ({ ...m, real: true })), ...f.proyeccion.map((m) => ({ ...m, real: false }))];
+  const i0 = indiceMes(todos[0].mes);
+  const iMax = indiceMes(todos[todos.length - 1].mes) - i0 || 1;
+  const necesario = f.necesario?.monto || 0;
+  const yMax = Math.max(...todos.map((m) => Math.max(m.ingresos, m.gastos)), necesario) * 1.1 || 1;
+  const X = (mes) => M.l + ((indiceMes(mes) - i0) / iMax) * (W - M.l - M.r);
+  const Y = (v) => H - M.b - (v / yMax) * (H - M.t - M.b);
+
+  const tabla = el('table', {},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Mes'), el('th', { class: 'num' }, 'Ingresos'), el('th', { class: 'num' }, 'Gastos'), el('th', { class: 'num' }, 'Resultado'), el('th', {}, ''))),
+    el('tbody', {}, todos.map((m) => el('tr', {}, el('td', {}, nombreMes(m.mes, true)), el('td', { class: 'num' }, dinero(m.ingresos)), el('td', { class: 'num' }, dinero(m.gastos)),
+      el('td', { class: 'num' }, dinero(m.ingresos - m.gastos)), el('td', { class: 'suave' }, m.real ? '' : 'proyección')))));
+  const leyenda = [['Ingresos', 's1'], ['Gastos', 's2'], ['Proyección', 's1', true]];
+  if (necesario) leyenda.push(['Lo que necesitás', 'pierde', true]);
+  const { caja, lienzo, tip } = marco({ titulo: 'Ingresos y gastos mes a mes', ayuda: 'Lo punteado es la proyección si sigue la tendencia.', ancho: W, alto: H, tabla, leyenda });
+
+  for (const v of marcas(0, yMax)) {
+    lienzo.append(svg('line', { x1: M.l, x2: W - M.r, y1: Y(v), y2: Y(v), class: v === 0 ? 'base' : 'grilla' }),
+      svg('text', { x: M.l - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'eje' }, compacto(v)));
+  }
+  const salto = todos.length > 9 ? 2 : 1;
+  todos.forEach((m, k) => {
+    if (k % salto && k !== todos.length - 1) return;
+    lienzo.append(svg('text', { x: X(m.mes), y: H - M.b + 18, 'text-anchor': 'middle', class: `eje${m.real ? '' : ' proyectado'}` }, nombreMes(m.mes)));
+  });
+  if (necesario) {
+    lienzo.append(svg('line', { x1: M.l, x2: W - M.r, y1: Y(necesario), y2: Y(necesario), class: 'referencia pierde' }));
+  }
+  const ultimo = reales[reales.length - 1];
+  for (const [clave, clase] of [['ingresos', 's1'], ['gastos', 's2']]) {
+    const real = reales.map((m) => `${X(m.mes)},${Y(m[clave])}`).join(' ');
+    const proy = [ultimo, ...f.proyeccion].map((m) => `${X(m.mes)},${Y(m[clave])}`).join(' ');
+    lienzo.append(svg('polyline', { points: proy, class: `linea ${clase} punteada` }), svg('polyline', { points: real, class: `linea ${clase}` }),
+      ...reales.map((m) => svg('circle', { cx: X(m.mes), cy: Y(m[clave]), r: 4.5, class: `punto ${clase}` })),
+      ...f.proyeccion.map((m) => svg('circle', { cx: X(m.mes), cy: Y(m[clave]), r: 4, class: `punto ${clase} proyectado` })));
+  }
+  // Rótulos directos al final de cada línea
+  const fin = todos[todos.length - 1];
+  lienzo.append(svg('text', { x: X(fin.mes) + 8, y: Y(fin.ingresos) + 4, class: 'rotulo-ref texto' }, 'Ingresos'),
+    svg('text', { x: X(fin.mes) + 8, y: Y(fin.gastos) + (Math.abs(Y(fin.gastos) - Y(fin.ingresos)) < 14 ? 16 : 4), class: 'rotulo-ref texto' }, 'Gastos'));
+
+  const guia = svg('line', { y1: M.t, y2: H - M.b, class: 'guia oculto' });
+  const tapa = svg('rect', { x: M.l - 16, y: M.t, width: W - M.l - M.r + 32, height: H - M.t - M.b, class: 'captura', tabindex: 0 });
+  lienzo.append(guia, tapa);
+  const leer = (k) => {
+    const m = todos[k];
+    guia.setAttribute('x1', X(m.mes)); guia.setAttribute('x2', X(m.mes)); guia.classList.remove('oculto');
+    mostrarTip(tip, lienzo, X(m.mes), [
+      [m.real ? nombreMes(m.mes, true) : `${nombreMes(m.mes, true)} (proyección)`, ''],
+      ['ingresos', dinero(m.ingresos), 's1'], ['gastos', dinero(m.gastos), 's2'],
+      [m.ingresos >= m.gastos ? 'te queda' : 'te falta', dinero(Math.abs(m.ingresos - m.gastos))],
+    ], W);
+  };
+  tapa.addEventListener('pointermove', (ev) => {
+    const b = lienzo.getBoundingClientRect();
+    const x = ((ev.clientX - b.left) / b.width) * W;
+    let mejor = 0;
+    todos.forEach((m, k) => { if (Math.abs(X(m.mes) - x) < Math.abs(X(todos[mejor].mes) - x)) mejor = k; });
+    leer(mejor);
+  });
+  tapa.addEventListener('focus', () => leer(reales.length - 1));
+  const esconder = () => { guia.classList.add('oculto'); tip.classList.add('oculto'); };
+  tapa.addEventListener('pointerleave', esconder);
+  tapa.addEventListener('blur', esconder);
+  return caja;
+}
