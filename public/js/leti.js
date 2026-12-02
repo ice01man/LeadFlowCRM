@@ -75,6 +75,8 @@ const vocesEspanol = () => speechSynthesis.getVoices().filter((v) => v.lang?.toL
 function vozEspanol() {
   const voces = vocesEspanol();
   if (vozElegida) { const v = voces.find((x) => x.name === vozElegida); if (v) return v; }
+  const sabrina = voces.find((v) => /sabrina/i.test(v.name)); // la voz elegida para Leti (Windows: Microsoft Sabrina)
+  if (sabrina) return sabrina;
   const femenina = (lista) => lista.find((v) => FEMENINAS.test(v.name));
   return femenina(voces.filter((v) => v.lang === 'es-AR')) || femenina(voces.filter((v) => /es-(419|US|MX)/.test(v.lang))) || femenina(voces)
     || voces.find((v) => v.lang === 'es-AR') || voces[0];
@@ -121,7 +123,7 @@ function burbuja(m) {
     const disponible = estado.leti.estado === 'disponible';
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-        !disponible ? 'La PC no está conectada: Leti responde apenas vuelva.' : m.accion === 'interpretando' ? 'Entendiendo el pedido…' : m.accion ? 'Haciéndolo en la PC…' : 'Pensando… en la PC puede tardar hasta un minuto.'));
+        'Pensando…'));
   }
   if (m.estado === 'error') {
     const reintentar = el('button', { type: 'button', class: 'secundario chico' }, 'Reintentar');
@@ -169,7 +171,6 @@ async function refrescar() {
   dibujarHilo();
   // Si está activado "leer las respuestas", Leti habla apenas llega lo que estaba esperando.
   const nueva = (actual.mensajes || []).find((m) => pendientes.has(m._id) && m.estado === 'listo');
-  if (nueva?.accion === 'crm') dibujarAgenda();
   if (nueva?.accion) api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; estado.frases = e.frases; dibujarAprendido(); }).catch(() => {});
   if (nueva && leerSolo && puedeHablar && !leidos.has(nueva._id)) { leidos.add(nueva._id); leer(nueva.texto); }
 }
@@ -177,7 +178,7 @@ async function refrescar() {
 async function abrir(id) {
   clearTimeout(sondeo);
   actual = id ? await api('GET', `/plataforma/leti/conversaciones/${id}`).catch(() => null) : null;
-  history.replaceState(null, '', actual ? `/leti?c=${actual.conversacion._id}` : '/leti');
+  history.replaceState(null, '', '/leti');
   dibujarHilo();
 }
 
@@ -199,9 +200,8 @@ formulario.addEventListener('submit', (ev) => {
     entrada.value = '';
     ajustar();
     if (!estado.conversaciones.some((c) => c._id === actual.conversacion._id)) estado.conversaciones.unshift(actual.conversacion);
-    history.replaceState(null, '', `/leti?c=${actual.conversacion._id}`);
+    history.replaceState(null, '', '/leti');
     dibujarHilo();
-    if (actual.mensajes.at(-1)?.accion === 'crm') dibujarAgenda();
     if (actual.mensajes.at(-1)?.accion === 'recuerdo') api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; dibujarAprendido(); }).catch(() => {});
   });
 });
@@ -254,28 +254,6 @@ function dibujarAprendido() {
     : el('li', { class: 'suave' }, 'Ninguna todavía. Se aprenden solas cuando le pedís música con tus palabras.'));
 }
 
-// Agenda: lo agendado y las tareas de los planes que le tocan al consultor (se tilda para completar).
-const listaAgenda = el('ul', { class: 'leti-agenda' });
-const fmtAgenda = (x) => {
-  if (!x.fecha) return 'sin fecha';
-  const f = new Date(x.fecha);
-  const dia = (d) => new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
-  const hoy = dia(new Date());
-  const op = { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'America/Argentina/Buenos_Aires', ...(x.conHora ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) };
-  return (dia(f) < hoy ? 'Atrasada · ' : '') + new Intl.DateTimeFormat('es-AR', op).format(f);
-};
-async function dibujarAgenda() {
-  let items = [];
-  try { items = await api('GET', '/plataforma/leti/agenda'); } catch { /* sin red */ }
-  poner(vaciar(listaAgenda), items.length ? items.slice(0, 30).map((x) => {
-    const casilla = el('input', { type: 'checkbox', 'aria-label': `Marcar como hecha: ${x.titulo}`, disabled: x.origen === 'plan' });
-    casilla.addEventListener('change', async () => {
-      try { await api('PUT', `/plataforma/leti/agenda/${x.id}`, { estado: 'hecha' }); dibujarAgenda(); } catch (e) { aviso(e.message, 'error'); casilla.checked = false; }
-    });
-    return el('li', {}, casilla, el('div', {}, el('span', {}, x.titulo), el('span', { class: 'suave chico-texto' }, ` ${fmtAgenda(x)}${x.cliente ? ` · ${x.cliente}` : ''}${x.origen === 'plan' ? ' · plan' : ''}`)));
-  }) : el('li', { class: 'suave' }, 'Nada agendado. Decile a Leti "agendá llamar a … el jueves a las 10".'));
-}
-
 // Personalidad: indicaciones propias que Leti tiene en cuenta siempre.
 const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
 indicaciones.value = estado.instrucciones || '';
@@ -320,33 +298,32 @@ casillaLeer.addEventListener('change', () => {
   try { localStorage.setItem('leti-leer', leerSolo ? '1' : '0'); } catch { /* sin almacenamiento */ }
   if (!leerSolo && puedeHablar) speechSynthesis.cancel();
 });
-poner(panelConv, listaConv,
+poner(panelConv,
   el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Biblioteca'),
     el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en'), selectorBiblioteca, estadoBiblioteca),
-  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Agenda'), listaAgenda),
-  el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Lo que Leti sabe de vos'),
-    el('p', { class: 'suave chico-texto' }, 'Lo que le pediste que recuerde:'), listaRecuerdos,
-    el('p', { class: 'suave chico-texto' }, 'Frases de música que aprendió:'), listaFrases),
-  el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Personalidad de Leti'),
+  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Personalidad de Leti'),
     el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casillaLeer, 'Leer las respuestas en voz alta en este dispositivo') : null,
     puedeHablar ? el('label', { for: 'leti-voz' }, 'Voz de Leti en este dispositivo') : null,
     puedeHablar ? selectorVoz : null,
     Reconocimiento ? el('p', { class: 'suave chico-texto' }, 'El dictado y la voz los hace el navegador. En Chrome, el dictado pasa por los servidores de Google para convertir la voz en texto.') : null),
-  zonaBorrar);
+  el('p', { class: 'suave chico-texto' }, 'Tu agenda está en el menú Agenda. Las charlas se guardan: preguntale por un tema ("¿qué hablamos de…?") y Leti lo busca.'));
+
+// Una sola charla continua: "Nueva charla" empieza de cero (lo anterior queda guardado para que Leti lo recuerde).
+const nuevaCharla = el('button', { type: 'button', class: 'secundario chico' }, 'Nueva charla');
+nuevaCharla.addEventListener('click', () => abrir(null));
 
 poner(app,
   el('div', { class: 'encabezado' },
     el('div', {}, el('h1', {}, 'Leti'), el('p', { class: 'sub' }, chip)),
-    el('div', { class: 'acciones' }, verConv)),
+    el('div', { class: 'acciones' }, nuevaCharla, verConv)),
   el('div', { class: 'leti-pantalla' }, panelConv, el('section', { class: 'leti-chat' }, hilo, formulario)));
 
 dibujarEstado();
 dibujarBiblioteca();
 dibujarAprendido();
-dibujarAgenda();
-await abrir(parametro('c'));
+await abrir(parametro('c') || estado.conversaciones[0]?._id || null);
 setInterval(async () => {
   try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); dibujarBiblioteca(); dibujarAprendido(); } catch { /* sin red: se vuelve a intentar */ }
 }, 30e3);

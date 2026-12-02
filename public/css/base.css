@@ -800,3 +800,11 @@ label.en-linea { margin: 0 0 0 8px; }
 .wa-responder { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .wa-responder textarea, .wa-responder button { margin: 0; }
 .riesgo { background: var(--hoy-suave); padding: 10px 12px; border-radius: 8px; }
+
+/* ---------- Agenda ---------- */
+.agenda-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.agenda-item { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.agenda-item .etiqueta { margin-left: 6px; }
+.agenda-acciones { display: flex; gap: 8px; align-items: center; }
+.agenda-acciones input { margin: 0; width: auto; }
+@media (min-width: 760px) { .fila-alta.agenda-alta { grid-template-columns: 1fr 160px 120px auto; } }

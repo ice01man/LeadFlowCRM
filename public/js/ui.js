@@ -84,6 +84,7 @@ const ICONOS = {
   plataforma: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
   diagnosticos: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 6.5h8v3.5H8zM8.5 14h.01M12 14h.01M15.5 14h.01M8.5 17.5h.01M12 17.5h.01M15.5 17.5h.01',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  agenda: 'M7 3v3M17 3v3M4 8h16M5 5h14v15H5zM8 12h3v3H8z',
   finanzas: 'M4 19h16M6 16V11M10 16V7M14 16v-6M18 16V5',
   leti: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01',
 };
@@ -113,7 +114,7 @@ export function barra({ usuario, organizacion, esSuperadmin }, activa = '') {
   }
   if (esSuperadmin) {
     if (links.length) links.push(null);
-    links.push(['/leti', 'Leti', 'leti'], ['/finanzas', 'Finanzas', 'finanzas'], ['/clientes', 'Mis clientes', 'clientes'], ['/diagnosticos', 'Diagnósticos', 'diagnosticos'], ['/plataforma', 'Plataforma', 'plataforma']);
+    links.push(['/leti', 'Leti', 'leti'], ['/agenda', 'Agenda', 'agenda'], ['/finanzas', 'Finanzas', 'finanzas'], ['/clientes', 'Mis clientes', 'clientes'], ['/diagnosticos', 'Diagnósticos', 'diagnosticos'], ['/plataforma', 'Plataforma', 'plataforma']);
   }
   const nav = el('nav', { 'aria-label': 'Secciones' }, links.map((l) => (l
     ? el('a', { href: l[0], class: l[0] === activa ? 'activo' : '', 'aria-current': l[0] === activa ? 'page' : false }, icono(l[2]), l[1])

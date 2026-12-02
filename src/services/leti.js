@@ -12,7 +12,7 @@ import * as letiCRM from './letiCRM.js';
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
 const MAX_CARACTERES_CONTEXTO = 12000;
-const MAX_TOKENS_RESPUESTA = 700;
+const MAX_TOKENS_RESPUESTA = 1400; // respuestas completas: Leti puede tomarse su tiempo
 const MAX_INSTRUCCIONES = 2000;
 
 const fechaLarga = (d) => new Intl.DateTimeFormat('es-AR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(d);
@@ -117,7 +117,9 @@ function musicaReciente(mensajes) {
  * o una respuesta normal de Leti (con la biblioteca, si corresponde).
  */
 async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } = {}) {
-  const pedidoRecuerdo = recuerdos.interpretarRecuerdo(contenido);
+  // "anotá … el jueves a las 10" es agenda (tiene día u hora); "acordate que …" sin fecha es un recuerdo.
+  const pedidoAgenda = letiCRM.interpretar(contenido);
+  const pedidoRecuerdo = pedidoAgenda?.tipo === 'agendar' && pedidoAgenda.fecha ? null : recuerdos.interpretarRecuerdo(contenido);
   if (pedidoRecuerdo) {
     const texto = await recuerdos.atenderRecuerdo(usuario.id, pedidoRecuerdo);
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'recuerdo' });
@@ -236,16 +238,51 @@ async function nodoConfigurado() {
 
 const limpiarBiblioteca = (b) => (b === 'no' || b === 'auto' ? b : (typeof b === 'string' && b.trim() ? b.trim().slice(0, 80) : 'auto'));
 
+// ---------- Charlas anteriores: Leti recuerda lo que se habló de un tema ----------
+
+const PALABRAS_VACIAS = new Set('para como cuando donde porque sobre entre desde hasta tengo tenes tenés tiene esto esta este estos estas eso esa ese hola leti lety gracias quiero queres querés podes podés puedo hacer decime contame explicame tema temas algo cosa cosas bien todo todos nada mucho poco otra otro alguna alguno favor ahora despues después antes siempre nunca tambien también solo sólo pero mas más menos muy cual cuál cuales quien quién dijiste hablamos charlamos conversamos'.split(' '));
+const terminos = (t) => [...new Set(String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9ñ]{4,}/g) || [])].filter((p) => !PALABRAS_VACIAS.has(p));
+
+/**
+ * Busca en las charlas anteriores (de otras conversaciones) las preguntas parecidas a esta y lo que Leti
+ * respondió, para que "¿qué hablamos de X?" o volver sobre un tema funcione sin buscar en el historial.
+ */
+export async function charlasRelacionadas(usuario, c, pregunta, { max = 3 } = {}) {
+  const t = terminos(pregunta);
+  if (t.length < 1) return [];
+  const convs = (await db.plataforma.letiConversaciones.list({ usuarioId: usuario.id }, { sort: { ultimaActividad: -1 }, limit: 200 }))
+    .filter((x) => String(x._id) !== String(c._id));
+  const candidatos = [];
+  for (const conv of convs) {
+    const msjs = await db.plataforma.letiMensajes.list({ conversacionId: conv._id }, { sort: { createdAt: 1 }, limit: 300 });
+    for (let i = 0; i < msjs.length; i++) {
+      const m = msjs[i];
+      if (m.rol !== 'usuario') continue;
+      const resp = msjs.slice(i + 1).find((x) => x.rol === 'leti' && x.estado === 'listo' && x.texto);
+      if (!resp) continue;
+      const texto = `${m.texto} ${resp.texto}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const coinciden = t.filter((p) => texto.includes(p)).length;
+      if (coinciden >= Math.min(2, t.length)) candidatos.push({ puntaje: coinciden, fecha: m.createdAt, pregunta: m.texto, respuesta: resp.texto });
+    }
+  }
+  return candidatos.sort((a, b) => b.puntaje - a.puntaje || new Date(b.fecha) - new Date(a.fecha)).slice(0, max);
+}
+
 async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null, contexto = '' } = {}) {
   const n = await nodoConfigurado();
   const memoria = (await recuerdos.listarRecuerdos(usuario.id)).map((r) => r.texto);
   const datosLeadflow = contexto ? `\n\nDatos de hoy de LeadFlow y de sus finanzas (para hablar de clientes, tareas, cobros o plata usá SOLO estos datos; si algo no está, decí que no lo tenés; no hagas cuentas nuevas):\n${contexto.slice(0, 5000)}` : '';
   const respuesta = await mensajeLeti(c, mensajeId, { texto: '', estado: 'pendiente', accion: '' });
   const pregunta = [...mensajes].reverse().find((m) => m.rol === 'usuario')?.texto || '';
+  const anteriores = await charlasRelacionadas(usuario, c, pregunta).catch(() => []);
+  const fechaCorta = (f) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(f));
+  const charlas = anteriores.length
+    ? `\n\nDe charlas anteriores con él sobre este tema (usalo si sirve; si te pregunta qué hablaron, contáselo):\n${anteriores.map((a) => `- El ${fechaCorta(a.fecha)} preguntó: "${a.pregunta.slice(0, 300)}". Le respondiste: "${a.respuesta.slice(0, 700)}"`).join('\n')}`
+    : '';
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,
     entrada: {
-      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow,
+      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow + charlas,
       mensajes: historial(mensajes),
       maxTokens: MAX_TOKENS_RESPUESTA,
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.

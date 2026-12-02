@@ -18,7 +18,7 @@ export function interpretar(textoOriginal = '') {
   let original = String(textoOriginal).trim().replace(/[.!¡¿?]+$/g, '').trim();
   // Muletillas al principio: "perfecto, poné…", "dale Leti, pausá", "che, ¿me ponés…?"
   // (el dictado a veces escribe "Betty" o "Lety" en lugar de "Leti")
-  const MULETILLAS = /^(?:(?:lett?[iyí]|bett?[iyí]|perfecto|dale|ok|okey|okay|bueno|bien|genial|listo|che|hola|ahora|entonces|y|porfa|por\s+favor|gracias|buen\s+d[ií]a|buen[oa]s\s+(?:d[ií]as|tardes|noches)|s[ií]|pero|antes)[\s,.:;!¡¿?]+)+/i;
+  const MULETILLAS = /^(?:(?:lett?[iyí]|bett?[iyí]|edd?[iyí]|perfecto|dale|ok|okey|okay|bueno|bien|genial|listo|che|hola|ahora|entonces|y|porfa|por\s+favor|gracias|buen\s+d[ií]a|buen[oa]s\s+(?:d[ií]as|tardes|noches)|s[ií]|pero|antes)[\s,.:;!¡¿?]+)+/i;
   original = original.replace(MULETILLAS, '').replace(/^¿\s*/, '');
   // "me ponés…", "podés poner…", "¿me podrías poner…?"
   original = original.replace(/^(?:me\s+)?(?:pod[eé]s|podr[ií]as|puedes|podrías)\s+(?:me\s+)?/i, '').replace(/^me\s+(?=pon|pas|tir|reproduc)/i, '');

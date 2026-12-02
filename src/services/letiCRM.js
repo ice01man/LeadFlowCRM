@@ -143,7 +143,7 @@ export function interpretar(textoOriginal = '') {
     if (f) return { tipo: 'mover', que: f.resto.replace(/^(?:la\s+|el\s+|lo\s+de\s+)/i, '').replace(/\s+(?:al|a|para(?:\s+el)?|el)$/i, '').trim(), fecha: f.fecha, conHora: f.conHora };
   }
   if ((x = /^(?:borra|saca|cancela|elimina)\s+(?:de\s+la\s+agenda\s+)?(?:la\s+|el\s+|lo\s+de\s+)?(.+?)(?:\s+de\s+la\s+agenda)?$/.exec(t)) && !/^\d{1,2}$/.test(x[1])) return { tipo: 'cancelar', que: recortar(original, x[1]) };
-  if ((x = /^(?:agenda(?:me)?|agendar|anota(?:me)?|anotar|recorda(?:me)?|recordame\s+que|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
+  if ((x = /^(?:agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
     const f = leerFecha(recortar(original, x[1]));
     const titulo = (f ? f.resto : recortar(original, x[1])).replace(/^(?:que\s+)/i, '').replace(/\s+(?:para|el|a\s+las)$/i, '').replace(/\s+a$/, '').trim();
     if (titulo.length >= 3) return { tipo: 'agendar', titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1), fecha: f?.fecha || null, conHora: f?.conHora || false };
