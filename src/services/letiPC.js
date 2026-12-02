@@ -73,6 +73,10 @@ export function interpretar(textoOriginal = '') {
   }
   // Pedido libre sobre la PC: "en la PC, fijate qué ocupa más lugar en Descargas" → Leti propone un comando
   if ((x = /^en\s+la\s+(?:pc|compu)[\s,:]+(.{5,})$/.exec(t))) return { tipo: 'proponer', pedido: original.replace(/^en\s+la\s+(?:pc|compu)[\s,:]+/i, '') };
+  // "fijate vos en la PC", "¿podés verlo en la compu?", "revisá en la PC qué GPU tiene": también es para la PC
+  const MIRAR = String.raw`\b(?:fija\w*|mira\w*|revisa\w*|averigu\w*|cheque\w*|ver(?:lo|la|ifica\w*)?|busca\w*)\b`;
+  if (new RegExp(`${MIRAR}.*\\b(?:en|desde)\\s+(?:la\\s+)?(?:pc|compu|computadora|maquina)\\b`).test(t)
+    || new RegExp(`\\b(?:en|desde)\\s+(?:la\\s+)?(?:pc|compu)\\b.*${MIRAR}`).test(t)) return { tipo: 'proponer', pedido: original, conContexto: true };
   return null;
 }
 
@@ -93,7 +97,7 @@ const textoPregunta = (tarea) => tarea.accion === 'comando'
 
 /** Atiende un pedido sobre la PC desde el chat. Devuelve { texto, estado, pcTareaId }. */
 export async function atender(usuario, c, mensajeLetiId, pedido) {
-  if (pedido.tipo === 'proponer') return proponer(usuario, c, mensajeLetiId, pedido.pedido);
+  if (pedido.tipo === 'proponer') return proponer(usuario, c, mensajeLetiId, pedido.pedido, pedido.conContexto);
   const accion = pedido.tipo === 'comando' ? 'comando' : pedido.accion;
   const comando = pedido.tipo === 'comando' ? String(pedido.comando || '').trim() : '';
   if (comando) {
@@ -108,7 +112,13 @@ export async function atender(usuario, c, mensajeLetiId, pedido) {
 }
 
 /** Le pide al modelo un comando para un pedido libre; después pasa por la aprobación. */
-async function proponer(usuario, c, mensajeLetiId, pedido) {
+async function proponer(usuario, c, mensajeLetiId, pedido, conContexto = false) {
+  // Si el pedido se apoya en lo anterior ("fijate vos en la PC"), se le pasa al modelo la charla reciente.
+  let antes = '';
+  if (conContexto && c?._id) {
+    const ultimos = (await db.plataforma.letiMensajes.list({ conversacionId: c._id, estado: 'listo' }, { sort: { createdAt: -1 }, limit: 5 })).reverse();
+    antes = ultimos.map((m) => `${m.rol === 'usuario' ? 'Él' : 'Leti'}: ${String(m.texto).slice(0, 600)}`).join('\n');
+  }
   const t = await nodo.encolar({
     tipo: nodo.TIPO_INTENCION,
     entrada: {
@@ -118,7 +128,7 @@ async function proponer(usuario, c, mensajeLetiId, pedido) {
         'Si no se puede hacer sin permisos de administrador o es peligroso, devolvé "comando": "" y explicá por qué.',
         'Las carpetas importantes: /srv/compartido (Resguardo y Biblioteca), /opt/leadflow-trabajador, ~/Descargas.',
       ].join('\n'),
-      mensajes: [{ role: 'user', content: String(pedido).slice(0, 500) }],
+      mensajes: [{ role: 'user', content: `${antes ? `Charla reciente (para entender a qué se refiere):\n${antes}\n\nPedido: ` : ''}${String(pedido).slice(0, 500)}` }],
       formato: { type: 'object', properties: { comando: { type: 'string' }, explicacion: { type: 'string' } }, required: ['comando', 'explicacion'] },
       maxTokens: 200,
     },

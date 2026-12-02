@@ -19,7 +19,7 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -124,7 +124,7 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
   let historial = Array.isArray(mensajes) ? [...mensajes] : [];
   if (!formato && modoBiblio !== 'no' && pregunta) {
     let encontrados = [];
-    try { encontrados = biblioteca.buscar(pregunta, modoBiblio === 'auto' ? null : modoBiblio); } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
+    try { encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio); } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;

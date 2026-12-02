@@ -268,14 +268,15 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
    * Busca fragmentos para una pregunta. Solo devuelve los que comparten al menos dos palabras
    * importantes con la pregunta (o la única, si tiene una), para no meter ruido en la respuesta.
    */
-  function buscar(pregunta, materia = null, { minimo: minimoPedido = 2 } = {}) {
+  function buscar(pregunta, materia = null, { minimo: minimoPedido = 2, proporcion = 0 } = {}) {
     const t = terminos(pregunta);
     if (!t.length) return [];
     const base = abrir();
     const consulta = t.map((p) => `"${p}"*`).join(' OR ');
     const filas = base.prepare(`SELECT texto, materia, archivo, pagina, bm25(fragmentos) AS puntaje FROM fragmentos WHERE fragmentos MATCH ? ${materia ? 'AND materia = ?' : ''} ORDER BY puntaje LIMIT 20`)
       .all(...(materia ? [consulta, materia] : [consulta]));
-    const minimo = Math.min(minimoPedido, t.length);
+    // En automático se pide que coincida buena parte de la pregunta (si no, cita apuntes que no tienen nada que ver)
+    const minimo = Math.min(Math.max(minimoPedido, Math.ceil(t.length * proporcion)), t.length);
     const elegidos = [];
     const vistos = new Set();
     for (const f of filas) {

@@ -120,9 +120,14 @@ function dibujarLista() {
 function burbuja(m) {
   if (m.rol === 'usuario') return el('div', { class: 'leti-msg propio' }, el('div', { class: 'leti-texto' }, m.texto));
   if (m.estado === 'pendiente') {
+    const detener = el('button', { type: 'button', class: 'enlace leti-detener' }, 'Detener');
+    detener.addEventListener('click', () => conBoton(detener, async () => {
+      actual = await api('POST', `/plataforma/leti/conversaciones/${actual.conversacion._id}/detener`);
+      dibujarHilo();
+    }));
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-        'Pensando…'));
+        'Pensando…', detener));
   }
   if (m.estado === 'error') {
     const reintentar = el('button', { type: 'button', class: 'secundario chico' }, 'Reintentar');

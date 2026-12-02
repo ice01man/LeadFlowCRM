@@ -330,6 +330,34 @@ export async function enviar(usuario, body = {}) {
 }
 
 /** Vuelve a pedir la última respuesta que falló. */
+/**
+ * "Detener": corta lo que Leti está respondiendo. Lo que todavía no tomó la PC se cancela; si la PC ya lo
+ * está haciendo, su respuesta se descarta cuando llegue (y una acción de mantenimiento en curso termina igual).
+ */
+export async function detener(usuario, id) {
+  const c = await propia(usuario, id);
+  const pendientes = await db.plataforma.letiMensajes.list({ conversacionId: c._id, estado: 'pendiente' }, { limit: 50 });
+  if (!pendientes.length) return conversacion(usuario, id);
+  const ids = new Set(pendientes.map((m) => String(m._id)));
+  const tareas = new Set(pendientes.map((m) => m.pcTareaId).filter(Boolean));
+  const trabajos = await db.plataforma.trabajosIA.list({ estado: { $in: ['pendiente', 'tomado'] } }, { limit: 500 });
+  let enCurso = false;
+  for (const t of trabajos) {
+    const suyo = ids.has(String(t.ref?.mensajeId || '')) || tareas.has(String(t.ref?.tareaId || '')) || pendientes.some((m) => m.trabajoId && String(m.trabajoId) === String(t._id));
+    if (!suyo) continue;
+    if (t.estado === 'pendiente') await db.plataforma.trabajosIA.update(t._id, { estado: 'error', error: 'Cancelado desde Leti', terminadoEn: new Date() });
+    else if (t.tipo === nodo.TIPO_SISTEMA) enCurso = true;
+  }
+  for (const tid of tareas) await db.plataforma.pcTareas.update(tid, { estado: 'rechazada', error: 'Detenida desde Leti' }).catch(() => null);
+  for (const m of pendientes) {
+    await db.plataforma.letiMensajes.update(m._id, {
+      estado: 'listo', accion: 'detenido',
+      texto: enCurso && m.pcTareaId ? 'Lo detuve acá. Ojo: la acción en la PC ya había empezado y va a terminar igual.' : 'Lo dejé acá. ¿Seguimos con otra cosa?',
+    });
+  }
+  return conversacion(usuario, id);
+}
+
 export async function reintentar(usuario, id, body = {}) {
   const c = await propia(usuario, id);
   const mensajes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
