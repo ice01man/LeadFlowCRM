@@ -26,6 +26,7 @@ trabajador.post('/pedir', async (req, res) => {
   res.json(await nodo.pedir(n, req.body?.info));
   letiFondo.tick(); // de paso, Leti corre los agentes en las empresas que lo necesiten
   letiPC.revisionDiaria().catch(() => {}); // y una vez por día revisa la PC
+  letiPC.vigilar().catch(() => {});        // y las revisiones periódicas que le pediste
 });
 // La PC queda escuchando a Leti: la respuesta llega apenas hay un mensaje (o vacía a los 25 s).
 trabajador.post('/escuchar', async (req, res) => {

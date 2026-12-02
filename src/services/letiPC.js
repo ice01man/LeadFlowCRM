@@ -55,6 +55,23 @@ export function interpretar(textoOriginal = '') {
   const t = sinAcentos(original).replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
   if (!t || t.length > 600) return null;
   let x;
+  // Revisiones periódicas: "cada hora revisá la velocidad del wifi y el disco", "dejá de revisar el wifi"
+  const queVigilar = (txt) => [
+    /\b(?:velocidad|internet|wifi|wi-fi|conexion|red)\b/.test(txt) ? 'velocidad' : null,
+    /\b(?:disco|discos|hdd|ssd|espacio)\b/.test(txt) ? 'disco' : null,
+    /\b(?:pc|compu|memoria|todo|servicios)\b/.test(txt) ? 'estado' : null,
+  ].filter(Boolean);
+  if ((x = /^(?:cada|todas\s+las|todos\s+los|una\s+vez\s+(?:por|al))\s+(hora|horas|\d+\s+horas|\d+\s+minutos|media\s+hora|dia|dias|manana)s?\s*,?\s*(?:revisa(?:me)?|medi(?:me)?|controla(?:me)?|chequea(?:me)?|fijate|vigila)\s+(.+)$/.exec(t))
+    || (x = /^(?:revisa(?:me)?|medi(?:me)?|controla(?:me)?|chequea(?:me)?|vigila)\s+(.+?)\s+(?:cada|todas\s+las|todos\s+los|una\s+vez\s+(?:por|al))\s+(hora|horas|\d+\s+horas|\d+\s+minutos|media\s+hora|dia|dias|manana)s?$/.exec(t))) {
+    const [frecuencia, que] = /^(?:cada|todas|todos|una)/.test(t) ? [x[1], x[2]] : [x[2], x[1]];
+    const n = Number(/(\d+)/.exec(frecuencia)?.[1] || 1);
+    const cadaMinutos = /minuto/.test(frecuencia) ? Math.max(30, n) : /media/.test(frecuencia) ? 30 : /dia|manana/.test(frecuencia) ? 1440 : n * 60;
+    const acciones = queVigilar(que);
+    if (acciones.length) return { tipo: 'vigilar', acciones, cadaMinutos };
+  }
+  if ((x = /^(?:deja|dejá|para|pará|frena|cancela|no)\s+(?:de\s+)?(?:revisar|medir|controlar|vigilar|chequear)\s+(.+)$/.exec(t))) return { tipo: 'dejar', acciones: queVigilar(x[1]), todo: /\btodo\b/.test(x[1]) };
+  if (/^(?:que\s+(?:estas|tenes)\s+(?:vigilando|revisando|controlando)|que\s+revisiones\s+(?:tenes|hay)(?:\s+programadas)?)$/.test(t)) return { tipo: 'vigilancias' };
+  if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
   // Comando literal: "ejecutá: du -sh ~/Descargas"
   if ((x = /^(?:ejecuta|ejecutar|corre|correr|tira)(?:\s+en\s+la\s+(?:pc|compu))?\s*:\s*([\s\S]+)$/i.exec(original.normalize('NFD').replace(/[̀-ͯ]/g, '')))) {
     const i = original.indexOf(':');
@@ -98,7 +115,30 @@ const textoPregunta = (tarea) => tarea.accion === 'comando'
   : `¿${ACCIONES[tarea.accion].nombre}? Necesito tu OK para esto.`;
 
 /** Atiende un pedido sobre la PC desde el chat. Devuelve { texto, estado, pcTareaId }. */
+const NOMBRE_VIGILAR = { velocidad: 'la velocidad de internet y el Wi-Fi', disco: 'los discos', estado: 'el estado de la PC' };
+const cadaTexto = (m) => (m >= 1440 ? 'una vez por día' : m % 60 === 0 ? (m === 60 ? 'cada hora' : `cada ${m / 60} horas`) : `cada ${m} minutos`);
+
 export async function atender(usuario, c, mensajeLetiId, pedido) {
+  if (pedido.tipo === 'vigilar') {
+    const actuales = await db.plataforma.pcVigilancias.list({ usuarioId: usuario.id, activa: true });
+    for (const a of pedido.acciones) {
+      const previa = actuales.find((v) => v.acciones.includes(a));
+      if (previa) await db.plataforma.pcVigilancias.update(previa._id, { cadaMinutos: pedido.cadaMinutos, acciones: [a] });
+      else await db.plataforma.pcVigilancias.create({ usuarioId: usuario.id, acciones: [a], cadaMinutos: pedido.cadaMinutos, activa: true });
+    }
+    return { estado: 'listo', texto: `Listo: ${cadaTexto(pedido.cadaMinutos)} reviso ${pedido.acciones.map((a) => NOMBRE_VIGILAR[a]).join(' y ')}. Te aviso solo si algo anda mal; preguntame "¿cómo vino internet hoy?" para ver el resumen.${pedido.acciones.includes('velocidad') && pedido.cadaMinutos < 120 ? ' (Cada medición usa la conexión unos 30 segundos.)' : ''}` };
+  }
+  if (pedido.tipo === 'dejar') {
+    const actuales = await db.plataforma.pcVigilancias.list({ usuarioId: usuario.id, activa: true });
+    const cuales = actuales.filter((v) => pedido.todo || !pedido.acciones.length || v.acciones.some((a) => pedido.acciones.includes(a)));
+    for (const v of cuales) await db.plataforma.pcVigilancias.update(v._id, { activa: false });
+    return { estado: 'listo', texto: cuales.length ? `Listo, dejo de revisar ${cuales.flatMap((v) => v.acciones).map((a) => NOMBRE_VIGILAR[a]).join(' y ')}.` : 'No tenía revisiones programadas de eso.' };
+  }
+  if (pedido.tipo === 'vigilancias') {
+    const actuales = await db.plataforma.pcVigilancias.list({ usuarioId: usuario.id, activa: true });
+    return { estado: 'listo', texto: actuales.length ? `Reviso:\n${actuales.map((v) => `- ${NOMBRE_VIGILAR[v.acciones[0]]}, ${cadaTexto(v.cadaMinutos)}`).join('\n')}\n\nAdemás, una vez por día, el estado general de la PC.` : 'Solo la revisión diaria de la PC. Pedime, por ejemplo, "cada hora revisá la velocidad del wifi".' };
+  }
+  if (pedido.tipo === 'historial') return { estado: 'listo', texto: await historialVelocidad(usuario) };
   if (pedido.tipo === 'proponer') return proponer(usuario, c, mensajeLetiId, pedido.pedido, pedido.conContexto);
   const accion = pedido.tipo === 'comando' ? 'comando' : pedido.accion;
   const comando = pedido.tipo === 'comando' ? String(pedido.comando || '').trim() : '';
@@ -275,6 +315,7 @@ nodo.alResolver(nodo.TIPO_SISTEMA, async (t, texto) => {
   }
   await db.plataforma.pcTareas.update(tarea._id, { estado: 'hecha', resultado: r });
   if (tarea.origen === 'diaria') return revisionDiariaLista(tarea, r);
+  if (tarea.origen === 'vigilancia') return vigilanciaLista(tarea, r);
   if (tarea.mensajeId) await db.plataforma.letiMensajes.update(tarea.mensajeId, { texto: textoResultado(r), estado: 'listo', accion: 'pc' });
 });
 nodo.alFallar(nodo.TIPO_SISTEMA, async (t, error) => {
@@ -316,4 +357,88 @@ async function revisionDiariaLista(tarea, r) {
   await db.plataforma.letiMensajes.create({ conversacionId: conv._id, rol: 'leti', estado: 'listo', accion: 'pc',
     texto: `Revisé la PC esta mañana y hay algo para mirar:\n${al.map((x) => `- ${x}`).join('\n')}${r.actualizaciones?.seguridad ? '\n\nLas actualizaciones de seguridad ya las estoy instalando.' : ''}` });
   await db.plataforma.letiConversaciones.update(conv._id, { ultimaActividad: new Date() });
+}
+
+// ---------- Revisiones periódicas ----------
+
+/** Lo llama la consulta de la PC (cada 10 minutos): lanza las revisiones que tocan. */
+export async function vigilar(ahora = new Date()) {
+  const activas = await db.plataforma.pcVigilancias.list({ activa: true }, { limit: 100 });
+  if (!activas.length || !(await nodo.enLinea(ahora))) return 0;
+  let lanzadas = 0;
+  for (const v of activas) {
+    if (v.ultima && ahora - new Date(v.ultima) < (v.cadaMinutos - 2) * 60e3) continue;
+    await db.plataforma.pcVigilancias.update(v._id, { ultima: ahora });
+    for (const accion of v.acciones) {
+      const t = await db.plataforma.pcTareas.create({ usuarioId: v.usuarioId, accion, origen: 'vigilancia', estado: 'esperando', explicacion: String(v._id) });
+      await encolar(t);
+      lanzadas += 1;
+    }
+  }
+  return lanzadas;
+}
+
+async function avisar(usuarioId, texto) {
+  const conv = (await db.plataforma.letiConversaciones.list({ usuarioId }, { sort: { ultimaActividad: -1 }, limit: 1 }))[0]
+    || await db.plataforma.letiConversaciones.create({ usuarioId, titulo: 'Avisos de la PC', ultimaActividad: new Date() });
+  await db.plataforma.letiMensajes.create({ conversacionId: conv._id, rol: 'leti', estado: 'listo', accion: 'pc', texto });
+  await db.plataforma.letiConversaciones.update(conv._id, { ultimaActividad: new Date() });
+}
+
+/** Qué está mal en una revisión periódica (vacío si está todo bien). */
+export function problemasVigilancia(r, promedioBajada = null) {
+  const p = [];
+  if (r.accion === 'velocidad') {
+    const i = r.internet || {};
+    if (r.local && r.local.perdida > 5) p.push(`el Wi-Fi está perdiendo ${r.local.perdida}% de los paquetes hasta el router`);
+    if (Number.isFinite(promedioBajada) && promedioBajada > 0 && i.bajada < promedioBajada * 0.5) p.push(`internet anda lento: ${String(i.bajada).replace('.', ',')} Mbps de bajada (lo normal es ${promedioBajada.toFixed(1).replace('.', ',')})`);
+    if (r.wifi && r.wifi.conectado === false) p.push('el Wi-Fi está desconectado');
+  }
+  if (r.accion === 'disco') {
+    for (const d of r.discos || []) if (d.total && d.libre / d.total < 0.1) p.push(`el disco ${d.punto} está casi lleno (quedan ${gb(d.libre)})`);
+    const salud = String(r.salud?.texto || '');
+    if (/FAILED|FAILING/i.test(salud)) p.push('un disco reporta que está fallando (SMART): hacé un respaldo ya');
+    const realoc = /Reallocated_Sector_Ct[^\n]*?(\d+)\s*$/m.exec(salud);
+    if (realoc && Number(realoc[1]) > 0) p.push(`el disco tiene ${realoc[1]} sectores dañados reasignados`);
+  }
+  if (r.accion === 'estado') p.push(...alertas(r));
+  return p;
+}
+
+async function vigilanciaLista(tarea, r) {
+  let promedio = null;
+  if (r.accion === 'velocidad') {
+    const previas = (await db.plataforma.pcTareas.list({ usuarioId: tarea.usuarioId, accion: 'velocidad', estado: 'hecha' }, { sort: { createdAt: -1 }, limit: 25 }))
+      .filter((x) => String(x._id) !== String(tarea._id)).map((x) => x.resultado?.internet?.bajada).filter((n) => Number.isFinite(n));
+    if (previas.length >= 3) promedio = previas.reduce((a, b) => a + b, 0) / previas.length;
+  }
+  const problemas = problemasVigilancia(r, promedio);
+  const v = tarea.explicacion ? await db.plataforma.pcVigilancias.get(tarea.explicacion) : null;
+  const clave = problemas.join('|');
+  if (!problemas.length) {
+    if (v?.ultimoAviso) await db.plataforma.pcVigilancias.update(v._id, { ultimoAviso: '' });
+    return;
+  }
+  // No repetir el mismo aviso más de una vez cada 6 horas
+  if (v && v.ultimoAviso === clave && v.ultimoAvisoEn && Date.now() - new Date(v.ultimoAvisoEn) < 6 * 3600e3) return;
+  if (v) await db.plataforma.pcVigilancias.update(v._id, { ultimoAviso: clave, ultimoAvisoEn: new Date() });
+  await avisar(tarea.usuarioId, `Aviso de la revisión de ${NOMBRE_VIGILAR[r.accion]}: ${problemas.join('; ')}.`);
+}
+
+/** "¿Cómo vino internet hoy?": resumen de las mediciones de las últimas 24 h. */
+export async function historialVelocidad(usuario) {
+  const desde = new Date(Date.now() - 24 * 3600e3);
+  const med = (await db.plataforma.pcTareas.list({ usuarioId: usuario.id, accion: 'velocidad', estado: 'hecha' }, { sort: { createdAt: 1 }, limit: 200 }))
+    .filter((x) => new Date(x.createdAt) >= desde && Number.isFinite(x.resultado?.internet?.bajada));
+  if (!med.length) return 'No tengo mediciones de las últimas 24 horas. Pedime "medí la velocidad de internet" o "cada hora revisá la velocidad del wifi".';
+  const bajadas = med.map((x) => x.resultado.internet.bajada);
+  const hora = (d) => new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(d));
+  const peor = med.reduce((a, b) => (b.resultado.internet.bajada < a.resultado.internet.bajada ? b : a));
+  const mejor = med.reduce((a, b) => (b.resultado.internet.bajada > a.resultado.internet.bajada ? b : a));
+  const f = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  const perdidas = med.filter((x) => (x.resultado.local?.perdida || 0) > 5).length;
+  return [`En las últimas 24 h medí ${med.length} ${med.length === 1 ? 'vez' : 'veces'}:`,
+    `- Bajada promedio: ${f(bajadas.reduce((a, b) => a + b, 0) / bajadas.length)} Mbps`,
+    `- Mejor: ${f(mejor.resultado.internet.bajada)} Mbps (${hora(mejor.createdAt)}) · peor: ${f(peor.resultado.internet.bajada)} Mbps (${hora(peor.createdAt)})`,
+    perdidas ? `- En ${perdidas} medición/es el Wi-Fi perdió paquetes hasta el router.` : '- El Wi-Fi hasta el router anduvo bien en todas.'].join('\n');
 }
