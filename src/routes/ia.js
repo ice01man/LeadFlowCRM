@@ -60,6 +60,11 @@ export function montarPanelIA(plataforma) {
   plataforma.delete('/leti/pc/permisos/:id', async (req, res) => res.json(await letiPC.olvidarPermiso(req.usuario, req.params.id)));
   // Agenda personal del consultor
   plataforma.get('/leti/agenda', async (req, res) => res.json(await letiCRM.listarAgenda(req.usuario)));
+  plataforma.get('/leti/pendientes', async (req, res) => {
+    const [pc, seguimientos] = await Promise.all([letiPC.esperando(req.usuario), letiCRM.seguimientosPendientes(req.usuario)]);
+    res.json({ pc, seguimientos });
+  });
+  plataforma.post('/leti/seguimientos/:orgId/:accionId', async (req, res) => res.json(await letiCRM.decidirSeguimiento(req.usuario, req.params.orgId, req.params.accionId, req.body || {})));
   plataforma.post('/leti/agenda', async (req, res) => res.status(201).json(await letiCRM.crearItem(req.usuario, req.body || {})));
   plataforma.put('/leti/agenda/:id', async (req, res) => res.json(await letiCRM.cambiarItem(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/conversaciones/:id', async (req, res) => res.json(await leti.borrar(req.usuario, req.params.id)));

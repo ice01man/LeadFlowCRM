@@ -1,6 +1,7 @@
 // Leti y el CRM: los seguimientos que proponen los agentes en todas las empresas (fase 1) y la agenda
 // personal del consultor (fase 2). Todo se resuelve por código, con los datos reales: la IA no interviene.
 import { db } from '../store/index.js';
+import { badRequest, noEncontrado, conflicto } from '../utils/errores.js';
 import * as agentes from './agentes.js';
 import * as motor from '../agentes/motor.js';
 import { marcarTarea } from './consultoria.js';
@@ -143,7 +144,9 @@ export function interpretar(textoOriginal = '') {
     if (f) return { tipo: 'mover', que: f.resto.replace(/^(?:la\s+|el\s+|lo\s+de\s+)/i, '').replace(/\s+(?:al|a|para(?:\s+el)?|el)$/i, '').trim(), fecha: f.fecha, conHora: f.conHora };
   }
   if ((x = /^(?:borra|saca|cancela|elimina)\s+(?:de\s+la\s+agenda\s+)?(?:la\s+|el\s+|lo\s+de\s+)?(.+?)(?:\s+de\s+la\s+agenda)?$/.exec(t)) && !/^\d{1,2}$/.test(x[1])) return { tipo: 'cancelar', que: recortar(original, x[1]) };
-  if ((x = /^(?:agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
+  // "generame una tarea", "creame un recordatorio" sin decir qué: preguntar en vez de dejarlo pasar
+  if (/^(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)$/.test(t)) return { tipo: 'agendar_falta' };
+  if ((x = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)(?:\s+(?:para|de|que\s+diga))?\s*:?|(?:nueva\s+)?tarea\s*:|agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
     const f = leerFecha(recortar(original, x[1]));
     const titulo = (f ? f.resto : recortar(original, x[1])).replace(/^(?:que\s+)/i, '').replace(/\s+(?:para|el|a\s+las)$/i, '').replace(/\s+a$/, '').trim();
     if (titulo.length >= 3) return { tipo: 'agendar', titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1), fecha: f?.fecha || null, conHora: f?.conHora || false };
@@ -333,6 +336,7 @@ export async function atender(usuario, c, pedido) {
     case 'mover': return mover(usuario, c, pedido.que, pedido.fecha, pedido.conHora);
     case 'cancelar': return cancelar(usuario, c, pedido.que);
     case 'agendar': return agendar(usuario, pedido);
+    case 'agendar_falta': return '¿Qué tarea? Decime, por ejemplo: "generame una tarea para llamar a Juan el viernes a las 10" o "tarea: pagar el monotributo".';
     default: return '';
   }
 }
@@ -353,4 +357,25 @@ export async function cambiarItem(usuario, id, { estado, fecha, conHora, titulo 
   if (conHora !== undefined) cambios.conHora = Boolean(conHora);
   if (titulo !== undefined && String(titulo).trim()) cambios.titulo = String(titulo).trim().slice(0, 200);
   return db.plataforma.agenda.update(id, cambios);
+}
+
+// ---------- Pendientes de aprobación (pantalla de agenda) ----------
+
+/** Propuestas de los agentes en todas las empresas, para aprobarlas o descartarlas desde la agenda. */
+export async function seguimientosPendientes(usuario) {
+  return (await pendientesDeTodas(usuario)).slice(0, 50).map(({ org, a }) => ({
+    orgId: String(org._id), empresa: org.nombre, accionId: String(a._id), tipo: a.tipo, tipoTexto: ICONO[a.tipo] || a.tipo,
+    titulo: a.titulo, motivo: a.motivo || '', creada: a.createdAt, laApruebaLaEmpresa: a.tipo === 'enviar_mensaje',
+  }));
+}
+export async function decidirSeguimiento(usuario, orgId, accionId, { decision } = {}) {
+  const org = await db.plataforma.organizaciones.get(orgId);
+  const a = org && await db.org(String(org._id)).acciones.get(accionId);
+  if (!a) throw noEncontrado('Esa propuesta ya no existe.');
+  if (a.estado !== 'pendiente') throw conflicto(`Esa propuesta ya está ${a.estado}.`);
+  if (decision === 'descartar') { await agentes.rechazar(ctxDe(usuario, org), a._id, { motivo: 'Descartada desde la agenda' }); return { ok: true }; }
+  if (decision !== 'aprobar') throw badRequest('Decisión inválida.');
+  if (a.tipo === 'enviar_mensaje') throw conflicto(`Ese mensaje lo aprueba y lo manda el equipo de ${org.nombre}.`);
+  await motor.ejecutar(ctxDe(usuario, org), a);
+  return { ok: true };
 }

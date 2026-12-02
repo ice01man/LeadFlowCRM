@@ -223,6 +223,13 @@ export async function decidir(usuario, id, { decision, aprender = false } = {}) 
   return { ok: true };
 }
 
+/** Lo que la PC espera que apruebes (lo que Leti pidió desde el chat). */
+export async function esperando(usuario) {
+  return (await db.plataforma.pcTareas.list({ usuarioId: usuario.id, estado: 'esperando' }, { sort: { createdAt: -1 }, limit: 50 }))
+    .filter((t) => !['vigilancia', 'diaria'].includes(t.origen))
+    .map((t) => ({ id: String(t._id), accion: t.accion, nombre: ACCIONES[t.accion]?.nombre || t.accion, comando: t.comando || '', explicacion: t.explicacion || '', creada: t.createdAt }));
+}
+
 export async function listar(usuario) {
   const [tareas, permisos] = await Promise.all([
     db.plataforma.pcTareas.list({ usuarioId: usuario.id }, { sort: { createdAt: -1 }, limit: 50 }),

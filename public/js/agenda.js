@@ -64,6 +64,50 @@ function fila(x) {
     el('div', { class: 'agenda-acciones' }, ...extra));
 }
 
+// ---------- Esperando tu OK: lo que Leti y los agentes no hacen sin tu aprobación ----------
+const pendientesCaja = el('div');
+const fechaCorta = (d) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(d));
+
+function botonAccion(texto, clase, accion) {
+  const b = el('button', { type: 'button', class: clase }, texto);
+  b.addEventListener('click', () => conBoton(b, async () => { await accion(); await dibujarPendientes(); }));
+  return b;
+}
+
+function filaPC(t) {
+  return el('li', { class: 'agenda-item agenda-ok' },
+    el('div', {},
+      el('span', {}, t.accion === 'comando' ? (t.explicacion || 'Ejecutar un comando en la PC') : t.nombre),
+      el('span', { class: 'suave chico-texto' }, ` · PC · ${fechaCorta(t.creada)}`),
+      t.comando ? el('pre', { class: 'agenda-comando' }, t.comando) : null),
+    el('div', { class: 'agenda-acciones' },
+      botonAccion('Hacelo', 'chico', async () => { await api('POST', `/plataforma/leti/pc/${t.id}`, { decision: 'aprobar' }); aviso('Aprobado: la PC lo hace en un momento. El resultado te queda en el chat de Leti.'); }),
+      t.accion === 'comando' ? botonAccion('Hacelo y la próxima sola', 'enlace', async () => { await api('POST', `/plataforma/leti/pc/${t.id}`, { decision: 'aprobar', aprender: true }); aviso('Aprobado y aprendido.'); }) : null,
+      botonAccion('No', 'enlace leti-borrar', async () => { await api('POST', `/plataforma/leti/pc/${t.id}`, { decision: 'rechazar' }); })));
+}
+
+function filaSeguimiento(x) {
+  return el('li', { class: 'agenda-item agenda-ok' },
+    el('div', {},
+      el('span', {}, `${x.tipoTexto}: ${x.titulo}`),
+      el('span', { class: 'suave chico-texto' }, ` · ${x.empresa}${x.motivo ? ` · ${x.motivo}` : ''}`),
+      x.laApruebaLaEmpresa ? el('span', { class: 'suave chico-texto agenda-nota' }, 'Este mensaje lo aprueba y lo manda la empresa desde su bandeja.') : null),
+    el('div', { class: 'agenda-acciones' },
+      x.laApruebaLaEmpresa ? null : botonAccion('Aprobar', 'chico', async () => { await api('POST', `/plataforma/leti/seguimientos/${x.orgId}/${x.accionId}`, { decision: 'aprobar' }); aviso('Hecho.'); await dibujar(); }),
+      botonAccion('Descartar', 'enlace leti-borrar', async () => { await api('POST', `/plataforma/leti/seguimientos/${x.orgId}/${x.accionId}`, { decision: 'descartar' }); })));
+}
+
+async function dibujarPendientes() {
+  const { pc, seguimientos } = await api('GET', '/plataforma/leti/pendientes');
+  const total = pc.length + seguimientos.length;
+  poner(vaciar(pendientesCaja), total ? el('section', { class: 'seccion' },
+    el('h2', { class: 'texto-alerta' }, `Esperando tu OK (${total})`),
+    pc.length ? el('h3', {}, 'En la PC') : null,
+    pc.length ? el('ul', { class: 'agenda-lista' }, pc.map(filaPC)) : null,
+    seguimientos.length ? el('h3', {}, 'Seguimientos de tus empresas') : null,
+    seguimientos.length ? el('ul', { class: 'agenda-lista' }, seguimientos.map(filaSeguimiento)) : null) : null);
+}
+
 async function dibujar() {
   const items = await api('GET', '/plataforma/leti/agenda');
   const hoy = diaAR(Date.now());
@@ -78,7 +122,8 @@ async function dibujar() {
 
 poner(app,
   el('div', { class: 'encabezado' }, el('div', {}, el('h1', {}, 'Agenda'),
-    el('p', { class: 'sub' }, 'Lo que agendás acá o con Leti, y tus tareas de los planes de consultoría. También podés decirle a Leti "pasá … al lunes" o "ya llamé a …".'))),
+    el('p', { class: 'sub' }, 'Lo que agendás acá o con Leti, tus tareas de los planes de consultoría y lo que Leti espera que apruebes. También podés decirle a Leti "pasá … al lunes" o "ya llamé a …".'))),
+  pendientesCaja,
   el('section', { class: 'seccion' }, formularioAlta()),
   cuerpo);
-await dibujar();
+await Promise.all([dibujarPendientes(), dibujar()]);

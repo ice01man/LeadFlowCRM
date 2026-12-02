@@ -807,6 +807,9 @@ label.en-linea { margin: 0 0 0 8px; }
 .agenda-item .etiqueta { margin-left: 6px; }
 .agenda-acciones { display: flex; gap: 8px; align-items: center; }
 .agenda-acciones input { margin: 0; width: auto; }
+.agenda-item.agenda-ok { grid-template-columns: 1fr auto; align-items: start; }
+.agenda-comando { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: rgba(16, 41, 58, 0.06); font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
+.agenda-nota { display: block; }
 @media (min-width: 760px) { .fila-alta.agenda-alta { grid-template-columns: 1fr 160px 120px auto; } }
 
 .leti-detener { margin-left: 12px; }
