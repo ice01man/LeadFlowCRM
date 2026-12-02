@@ -19,7 +19,7 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.

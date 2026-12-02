@@ -15,6 +15,7 @@ export const ACCIONES = {
   disco: { nivel: 'sola', nombre: 'Revisar los discos' },
   servicios: { nivel: 'sola', nombre: 'Revisar los servicios' },
   actualizaciones: { nivel: 'sola', nombre: 'Ver actualizaciones' },
+  velocidad: { nivel: 'sola', nombre: 'Medir la velocidad de internet' },
   limpiar: { nivel: 'sola', nombre: 'Limpiar cachés y registros viejos' },
   seguridad: { nivel: 'sola', nombre: 'Instalar las actualizaciones de seguridad' },
   reiniciar_trabajador: { nivel: 'sola', nombre: 'Reiniciar el trabajador' },
@@ -61,6 +62,7 @@ export function interpretar(textoOriginal = '') {
   }
   if (new RegExp(String.raw`^(?:como\s+(?:esta|anda|va|viene)\s+${PC}|revisa(?:me)?\s+${PC}|estado\s+de\s+${PC}|(?:por\s+que\s+)?(?:esta|anda)\s+lenta\s+${PC}|${PC}\s+(?:esta|anda)\s+lenta|chequea\s+${PC}|diagnostico\s+de\s+${PC})$`).test(t)) return { tipo: 'accion', accion: 'estado' };
   if (/^(?:como\s+(?:esta|anda|estan|andan)\s+(?:el\s+disco|los\s+discos|el\s+ssd)|cuanto\s+espacio\s+(?:queda|hay|tengo|libre)|salud\s+de\s+los\s+discos|revisa\s+(?:el\s+disco|los\s+discos))(?:\s+de\s+la\s+pc)?$/.test(t)) return { tipo: 'accion', accion: 'disco' };
+  if (/^(?:medi(?:me)?|mide|proba|hace(?:me)?\s+un)\s+(?:la\s+)?(?:velocidad(?:\s+de\s+internet)?|internet|speed\s*test|test\s+de\s+velocidad)$|^(?:como\s+(?:esta|anda|va)\s+(?:el\s+)?(?:internet|wifi|wi-fi)|velocidad\s+de\s+internet|speed\s*test|que\s+velocidad\s+(?:tengo|tiene\s+internet))$/.test(t)) return { tipo: 'accion', accion: 'velocidad' };
   if (/^(?:(?:estan\s+andando|como\s+estan|revisa)\s+los\s+servicios|anda\s+(?:todo|ollama|samba))(?:\s+de\s+la\s+pc)?$/.test(t)) return { tipo: 'accion', accion: 'servicios' };
   if (new RegExp(String.raw`^hay\s+actualizaciones(?:\s+(?:pendientes|para\s+${PC}|de\s+ubuntu))?$`).test(t)) return { tipo: 'accion', accion: 'actualizaciones' };
   if (/^instala\s+(?:las\s+)?(?:actualizaciones\s+de\s+seguridad|parches\s+de\s+seguridad)$/.test(t)) return { tipo: 'accion', accion: 'seguridad' };
@@ -234,6 +236,20 @@ export function textoResultado(r) {
       return Object.entries(e.servicios || {}).filter(([k]) => SERVICIOS[k]).map(([k, v]) => `- ${SERVICIOS[k]}: ${v === 'active' ? 'andando ✓' : `${v} ✗`}`).join('\n') + (e.servicios?.modelos?.length ? `\n- Modelo cargado: ${e.servicios.modelos.join(', ')}` : '');
     case 'actualizaciones':
       return e.actualizaciones.total ? `Hay ${e.actualizaciones.total} actualizaciones (${e.actualizaciones.seguridad} de seguridad), por ejemplo: ${e.actualizaciones.ejemplos.join(', ')}. Decime "instalá las actualizaciones de seguridad" o "actualizá la PC".` : 'Ubuntu está al día. ✓';
+    case 'velocidad': {
+      const i = e.internet || {};
+      const w = e.wifi;
+      const calidad = (dbm) => (dbm >= -55 ? 'muy buena' : dbm >= -67 ? 'buena' : dbm >= -75 ? 'floja' : 'mala');
+      const lineas = [`**Internet:** bajada ${String(i.bajada).replace('.', ',')} Mbps · subida ${String(i.subida).replace('.', ',')} Mbps · ping ${i.ping} ms${i.proveedor ? ` (${i.proveedor})` : ''}`];
+      if (w?.conectado) lineas.push(`**Wi-Fi:** señal ${w.senal} dBm (${calidad(w.senal)}) · ${w.frecuencia >= 5000 ? '5 GHz' : '2,4 GHz'}${Number.isFinite(w.velocidad) ? ` · enlace ${w.velocidad} Mbit/s` : ''}${w.red ? ` · red "${w.red}"` : ''}`);
+      else if (w && !w.conectado) lineas.push('**Wi-Fi:** no está conectado (la PC sale por cable).');
+      if (e.local) lineas.push(`**Hasta el router:** ${e.local.perdida}% de paquetes perdidos${Number.isFinite(e.local.promedio) ? ` · ${String(Math.round(e.local.promedio * 10) / 10).replace('.', ',')} ms` : ''}${e.local.perdida > 0 || e.local.promedio > 30 ? ' → el problema está en el Wi-Fi de la PC' : ' (bien)'}`);
+      if (i.distancia > 1000) lineas.push(`Ojo: midió contra un servidor lejano (${i.servidor}, a ${i.distancia} km), así que la velocidad real puede ser mayor.`);
+      if (w?.conectado && w.senal < -70) lineas.push('La señal está floja: probá la antena en otro puerto, con un alargue USB o más cerca del router.');
+      if (w?.conectado && w.frecuencia < 5000 && i.bajada < 60) lineas.push('El Wi-Fi de 2,4 GHz de esta antena rinde unos 30–40 Mbps como máximo: para aprovechar tu plan, conectá la PC por cable al router.');
+      if (e.comparacion) lineas.push(e.comparacion);
+      return lineas.join('\n');
+    }
     case 'comando':
       return `${e.codigo === 0 ? 'Listo' : `Terminó con error (código ${e.codigo})`}${e.tiempo ? ' — se cortó por tiempo' : ''}:\n\`\`\`\n${String(e.salida || '').trim() || '(sin salida)'}\n\`\`\``;
     default:
@@ -247,6 +263,16 @@ nodo.alResolver(nodo.TIPO_SISTEMA, async (t, texto) => {
   if (!tarea) return;
   let r;
   try { r = JSON.parse(texto); } catch { r = { accion: tarea.accion, codigo: 1, salida: String(texto).slice(0, 1500) }; }
+  // Velocidad: comparar con las mediciones anteriores
+  if (r.accion === 'velocidad' && r.internet) {
+    const previas = (await db.plataforma.pcTareas.list({ usuarioId: tarea.usuarioId, accion: 'velocidad', estado: 'hecha' }, { sort: { createdAt: -1 }, limit: 10 }))
+      .map((x) => x.resultado?.internet?.bajada).filter((n) => Number.isFinite(n));
+    if (previas.length) {
+      const prom = previas.reduce((a, b) => a + b, 0) / previas.length;
+      const dif = Math.round(((r.internet.bajada - prom) / prom) * 100);
+      r.comparacion = `Comparado con las últimas ${previas.length} mediciones (promedio ${prom.toFixed(1).replace('.', ',')} Mbps de bajada): ${Math.abs(dif) < 15 ? 'igual que siempre' : dif > 0 ? `${dif}% más rápido` : `${-dif}% más lento`}.`;
+    }
+  }
   await db.plataforma.pcTareas.update(tarea._id, { estado: 'hecha', resultado: r });
   if (tarea.origen === 'diaria') return revisionDiariaLista(tarea, r);
   if (tarea.mensajeId) await db.plataforma.letiMensajes.update(tarea.mensajeId, { texto: textoResultado(r), estado: 'listo', accion: 'pc' });

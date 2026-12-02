@@ -110,6 +110,48 @@ export async function estado() {
   return { memoria: memoria(), carga: os.loadavg()[0], nucleos: os.cpus().length, temperatura: temperatura(), discos: d, servicios: s, procesos: p, actualizaciones: a, encendidaHace: os.uptime() };
 }
 
+// ---------- Internet y Wi-Fi ----------
+
+async function wifi() {
+  const dev = await correr('iw', ['dev']);
+  const iface = /Interface\s+(\S+)[\s\S]*?type\s+managed/.exec(dev.salida)?.[1];
+  if (!iface) return null;
+  const l = (await correr('iw', ['dev', iface, 'link'])).salida;
+  if (/Not connected/i.test(l)) return { interfaz: iface, conectado: false };
+  return {
+    interfaz: iface, conectado: true,
+    red: /SSID:\s*(.+)/.exec(l)?.[1]?.trim() || '',
+    senal: Number(/signal:\s*(-?\d+)/.exec(l)?.[1] ?? NaN),
+    frecuencia: Number(/freq:\s*([\d.]+)/.exec(l)?.[1] ?? NaN),
+    velocidad: Number(/tx bitrate:\s*([\d.]+)/.exec(l)?.[1] ?? NaN),
+  };
+}
+/** Servidor de prueba: el que esté en SPEEDTEST_SERVER, o el primero de Argentina que ofrezca speedtest-cli. */
+async function servidorCercano() {
+  if (process.env.SPEEDTEST_SERVER) return process.env.SPEEDTEST_SERVER;
+  const l = await correr('speedtest-cli', ['--list', '--secure'], { timeout: 60e3 });
+  const linea = l.salida.split('\n').find((x) => /Argentina|Buenos Aires/i.test(x));
+  return /^\s*(\d+)\)/.exec(linea || '')?.[1] || null;
+}
+/** Pérdida y demora hasta el router: si acá ya anda mal, el problema es el Wi-Fi (no internet). */
+async function pingRouter() {
+  const gw = /default via (\S+)/.exec((await correr('ip', ['route', 'show', 'default'])).salida)?.[1];
+  if (!gw) return null;
+  const p = (await correr('ping', ['-c', '10', '-i', '0.3', '-W', '2', gw], { timeout: 30e3 })).salida;
+  return { router: gw, perdida: Number(/(\d+(?:\.\d+)?)% packet loss/.exec(p)?.[1] ?? 100), promedio: Number(/= [\d.]+\/([\d.]+)\//.exec(p)?.[1] ?? NaN) };
+}
+async function velocidad() {
+  const servidor = await servidorCercano().catch(() => null);
+  const r = await correr('speedtest-cli', ['--json', '--secure', ...(servidor ? ['--server', String(servidor)] : [])], { timeout: 150e3 });
+  if (r.noExiste) throw new Error('Falta speedtest-cli (sudo apt install speedtest-cli)');
+  let j;
+  try { j = JSON.parse(r.salida); } catch { throw new Error(`No se pudo medir la velocidad: ${(r.errores || r.salida).trim().split('\n').at(-1) || 'sin respuesta'}`); }
+  return {
+    bajada: Math.round((j.download / 1e6) * 10) / 10, subida: Math.round((j.upload / 1e6) * 10) / 10, ping: Math.round(j.ping),
+    servidor: [j.server?.sponsor, j.server?.name].filter(Boolean).join(', '), pais: j.server?.country || '', distancia: Math.round(j.server?.d || 0), proveedor: j.client?.isp || '',
+  };
+}
+
 // ---------- Ejecutar ----------
 
 /** Resuelve una acción de mantenimiento y devuelve un JSON (texto) con el resultado. */
@@ -119,6 +161,7 @@ export async function accionPC({ accion, comando } = {}) {
     case 'estado': return r(await estado());
     case 'disco': return r({ discos: await discos(), salud: await salud().catch((e) => ({ error: e.message })) });
     case 'servicios': return r({ servicios: await servicios() });
+    case 'velocidad': { const [w, local] = await Promise.all([wifi(), pingRouter()]); return r({ internet: await velocidad(), wifi: w, local }); }
     case 'actualizaciones': return r({ actualizaciones: await actualizaciones() });
     case 'limpiar': { const x = await admin('limpiar'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
     case 'seguridad': { const x = await admin('seguridad'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
