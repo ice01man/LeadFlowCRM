@@ -70,7 +70,7 @@ const fechaCorta = (d) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', mon
 
 function botonAccion(texto, clase, accion) {
   const b = el('button', { type: 'button', class: clase }, texto);
-  b.addEventListener('click', () => conBoton(b, async () => { await accion(); await dibujarPendientes(); }));
+  b.addEventListener('click', () => conBoton(b, async () => { await accion(); await Promise.all([dibujarPendientes(), dibujarRegistro()]); }));
   return b;
 }
 
@@ -108,6 +108,23 @@ async function dibujarPendientes() {
     seguimientos.length ? el('ul', { class: 'agenda-lista' }, seguimientos.map(filaSeguimiento)) : null) : null);
 }
 
+// ---------- Registro: todo lo que Leti hizo en la PC ----------
+const registroCaja = el('div');
+async function dibujarRegistro() {
+  const r = await api('GET', '/plataforma/leti/pc/registro');
+  const filas = r.map((t) => el('tr', {},
+    el('td', {}, fechaCorta(t.cuando)),
+    el('td', {}, t.accion === 'comando' ? el('code', {}, t.comando) : `${t.nombre}${t.accion === 'instalar' && t.comando ? `: ${t.comando}` : ''}`),
+    el('td', {}, t.modo || '—'),
+    el('td', { class: t.estado === 'error' || (t.codigo !== null && t.codigo !== 0) ? 'texto-alerta' : '' },
+      t.estado === 'rechazada' ? 'no se hizo' : t.estado === 'en_cola' ? 'en curso' : t.estado === 'error' || (t.codigo !== null && t.codigo !== 0) ? 'con error' : 'ok')));
+  poner(vaciar(registroCaja), el('details', { class: 'seccion' },
+    el('summary', {}, `Registro de la PC (${r.length})`),
+    r.length ? el('div', { class: 'tabla-scroll' }, el('table', { class: 'tabla' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Cuándo'), el('th', {}, 'Qué'), el('th', {}, 'Cómo se decidió'), el('th', {}, 'Resultado'))),
+      el('tbody', {}, filas))) : el('p', { class: 'vacio' }, 'Leti todavía no hizo nada en la PC.')));
+}
+
 async function dibujar() {
   const items = await api('GET', '/plataforma/leti/agenda');
   const hoy = diaAR(Date.now());
@@ -125,5 +142,6 @@ poner(app,
     el('p', { class: 'sub' }, 'Lo que agendás acá o con Leti, tus tareas de los planes de consultoría y lo que Leti espera que apruebes. También podés decirle a Leti "pasá … al lunes" o "ya llamé a …".'))),
   pendientesCaja,
   el('section', { class: 'seccion' }, formularioAlta()),
-  cuerpo);
-await Promise.all([dibujarPendientes(), dibujar()]);
+  cuerpo,
+  registroCaja);
+await Promise.all([dibujarPendientes(), dibujar(), dibujarRegistro()]);

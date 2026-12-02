@@ -56,6 +56,7 @@ export function montarPanelIA(plataforma) {
   plataforma.delete('/leti/frases/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'frases', req.params.id)));
   // La PC: aprobar o rechazar lo que propone Leti, historial y comandos aprendidos
   plataforma.get('/leti/pc', async (req, res) => res.json(await letiPC.listar(req.usuario)));
+  plataforma.get('/leti/pc/registro', async (req, res) => res.json(await letiPC.registro(req.usuario, 50)));
   plataforma.post('/leti/pc/:id', async (req, res) => res.json(await letiPC.decidir(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/pc/permisos/:id', async (req, res) => res.json(await letiPC.olvidarPermiso(req.usuario, req.params.id)));
   // Agenda personal del consultor

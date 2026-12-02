@@ -38,6 +38,14 @@ case "${1:-}" in
       smartctl -H -A "$d" 2>/dev/null | grep -Ei "overall-health|SMART Health Status|Percentage Used|Power_On_Hours|Power On Hours|Reallocated_Sector|Current_Pending|Media and Data Integrity|Temperature:|Available Spare:|Data Units Written"
     done
     ;;
+  instalar)
+    # Solo programas de la lista que vos armás: /etc/leti-admin/paquetes-permitidos (uno por línea).
+    paq="${2:-}"
+    LISTA=/etc/leti-admin/paquetes-permitidos
+    [[ "$paq" =~ ^[a-z0-9][a-z0-9+.-]{1,60}$ ]] || { echo "Nombre inválido"; exit 2; }
+    grep -qxF "$paq" "$LISTA" 2>/dev/null || { echo "$paq no está en $LISTA"; exit 3; }
+    apt-get update -qq && apt-get install -y --no-install-recommends "$paq" 2>&1 | tail -15
+    ;;
   reiniciar-ollama)
     docker compose -f "$COMPOSE" restart ollama 2>&1 | tail -5
     ;;
@@ -54,7 +62,7 @@ case "${1:-}" in
     echo "Programado"
     ;;
   *)
-    echo "Uso: leti-admin limpiar|seguridad|actualizar|smart|reiniciar-ollama|reiniciar-samba|reiniciar-trabajador|reiniciar-pc" >&2
+    echo "Uso: leti-admin limpiar|seguridad|actualizar|smart|instalar PAQUETE|reiniciar-ollama|reiniciar-samba|reiniciar-trabajador|reiniciar-pc" >&2
     exit 2
     ;;
 esac

@@ -22,8 +22,8 @@ function correr(cmd, args, { timeout = 60e3, env = process.env, shell = false } 
     }));
   });
 }
-const admin = async (sub, timeout = 20 * 60e3) => {
-  const r = await correr('sudo', ['-n', ADMIN, sub], { timeout });
+const admin = async (sub, timeout = 20 * 60e3, extra = []) => {
+  const r = await correr('sudo', ['-n', ADMIN, sub, ...extra], { timeout });
   if (/a password is required|no tty present|not allowed|may not run sudo/i.test(r.errores) || (r.codigo !== 0 && !fs.existsSync(ADMIN))) {
     throw new Error('Falta instalar el permiso de mantenimiento (leti-admin). Ver los pasos de instalación.');
   }
@@ -171,6 +171,12 @@ export async function accionPC({ accion, comando } = {}) {
     case 'reiniciar_trabajador': { const x = await admin('reiniciar-trabajador'); return r({ codigo: x.codigo, salida: 'El trabajador se reinicia en unos segundos.' + (x.errores ? ` ${x.errores.slice(-500)}` : '') }); }
     case 'reiniciar_pc': { const x = await admin('reiniciar-pc'); return r({ codigo: x.codigo, salida: 'La PC se reinicia en 1 minuto.' + (x.errores ? ` ${x.errores.slice(-500)}` : '') }); }
     case 'reiniciar_musica': { const x = await correr('systemctl', ['--user', 'restart', 'leti-escritorio'], { env: ENV_USUARIO }); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1000) }); }
+    case 'instalar': {
+      const paquete = String(comando || '');
+      if (!/^[a-z0-9][a-z0-9+.-]{1,60}$/.test(paquete)) throw new Error('Nombre de programa inválido.');
+      const x = await admin('instalar', 15 * 60e3, [paquete]);
+      return r({ paquete, codigo: x.codigo, salida: (x.salida + x.errores).slice(-2000) });
+    }
     case 'comando': {
       const problema = revisarComando(comando);
       if (problema) throw new Error(problema);

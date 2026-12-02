@@ -16,6 +16,9 @@ const tareaSchema = new Schema({
   resultado: { type: Schema.Types.Mixed, default: null },
   error: { type: String, default: '' },
   aprobadaEn: { type: Date, default: null },
+  // cómo se decidió: sola (no hacía falta preguntar) | aprobada (le dijiste que sí) | aprendida (la habías aprobado antes) | automatica (revisiones)
+  modo: { type: String, default: '' },
+  externo: { type: Boolean, default: false },        // el pedido usaba texto de afuera (biblioteca, WhatsApp, mail, web)
   trabajoId: { type: String, default: '' },
 }, { timestamps: true });
 tareaSchema.index({ usuarioId: 1, createdAt: -1 });
