@@ -169,6 +169,7 @@ async function refrescar() {
   dibujarHilo();
   // Si está activado "leer las respuestas", Leti habla apenas llega lo que estaba esperando.
   const nueva = (actual.mensajes || []).find((m) => pendientes.has(m._id) && m.estado === 'listo');
+  if (nueva?.accion === 'crm') dibujarAgenda();
   if (nueva?.accion) api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; estado.frases = e.frases; dibujarAprendido(); }).catch(() => {});
   if (nueva && leerSolo && puedeHablar && !leidos.has(nueva._id)) { leidos.add(nueva._id); leer(nueva.texto); }
 }
@@ -200,6 +201,7 @@ formulario.addEventListener('submit', (ev) => {
     if (!estado.conversaciones.some((c) => c._id === actual.conversacion._id)) estado.conversaciones.unshift(actual.conversacion);
     history.replaceState(null, '', `/leti?c=${actual.conversacion._id}`);
     dibujarHilo();
+    if (actual.mensajes.at(-1)?.accion === 'crm') dibujarAgenda();
     if (actual.mensajes.at(-1)?.accion === 'recuerdo') api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; dibujarAprendido(); }).catch(() => {});
   });
 });
@@ -252,6 +254,28 @@ function dibujarAprendido() {
     : el('li', { class: 'suave' }, 'Ninguna todavía. Se aprenden solas cuando le pedís música con tus palabras.'));
 }
 
+// Agenda: lo agendado y las tareas de los planes que le tocan al consultor (se tilda para completar).
+const listaAgenda = el('ul', { class: 'leti-agenda' });
+const fmtAgenda = (x) => {
+  if (!x.fecha) return 'sin fecha';
+  const f = new Date(x.fecha);
+  const dia = (d) => new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+  const hoy = dia(new Date());
+  const op = { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'America/Argentina/Buenos_Aires', ...(x.conHora ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) };
+  return (dia(f) < hoy ? 'Atrasada · ' : '') + new Intl.DateTimeFormat('es-AR', op).format(f);
+};
+async function dibujarAgenda() {
+  let items = [];
+  try { items = await api('GET', '/plataforma/leti/agenda'); } catch { /* sin red */ }
+  poner(vaciar(listaAgenda), items.length ? items.slice(0, 30).map((x) => {
+    const casilla = el('input', { type: 'checkbox', 'aria-label': `Marcar como hecha: ${x.titulo}`, disabled: x.origen === 'plan' });
+    casilla.addEventListener('change', async () => {
+      try { await api('PUT', `/plataforma/leti/agenda/${x.id}`, { estado: 'hecha' }); dibujarAgenda(); } catch (e) { aviso(e.message, 'error'); casilla.checked = false; }
+    });
+    return el('li', {}, casilla, el('div', {}, el('span', {}, x.titulo), el('span', { class: 'suave chico-texto' }, ` ${fmtAgenda(x)}${x.cliente ? ` · ${x.cliente}` : ''}${x.origen === 'plan' ? ' · plan' : ''}`)));
+  }) : el('li', { class: 'suave' }, 'Nada agendado. Decile a Leti "agendá llamar a … el jueves a las 10".'));
+}
+
 // Personalidad: indicaciones propias que Leti tiene en cuenta siempre.
 const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
 indicaciones.value = estado.instrucciones || '';
@@ -299,6 +323,7 @@ casillaLeer.addEventListener('change', () => {
 poner(panelConv, listaConv,
   el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Biblioteca'),
     el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en'), selectorBiblioteca, estadoBiblioteca),
+  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Agenda'), listaAgenda),
   el('details', { class: 'leti-ajustes' }, el('summary', {}, 'Lo que Leti sabe de vos'),
     el('p', { class: 'suave chico-texto' }, 'Lo que le pediste que recuerde:'), listaRecuerdos,
     el('p', { class: 'suave chico-texto' }, 'Frases de música que aprendió:'), listaFrases),
@@ -320,6 +345,7 @@ poner(app,
 dibujarEstado();
 dibujarBiblioteca();
 dibujarAprendido();
+dibujarAgenda();
 await abrir(parametro('c'));
 setInterval(async () => {
   try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); dibujarBiblioteca(); dibujarAprendido(); } catch { /* sin red: se vuelve a intentar */ }

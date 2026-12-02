@@ -20,7 +20,9 @@ export function interpretarRecuerdo(texto = '') {
     const resto = original.slice(guardar[0].length).trim().replace(/[.!]+$/, '');
     return resto.length >= 3 ? { tipo: 'guardar', texto: resto.slice(0, MAX_TEXTO) } : null;
   }
-  const olvidar = /^(?:olvid[aá]te|olvid[aá]|olvidar|borr[aá])\s+(?:de\s+que\s+|de\s+lo\s+de\s+|lo\s+de\s+|de\s+|que\s+)?/i.exec(original);
+  // "borrá …" solo es olvidar si habla de la memoria ("borrá de tu memoria …"); si no, es de la agenda.
+  const olvidar = /^(?:olvid[aá]te|olvid[aá]|olvidar)\s+(?:de\s+que\s+|de\s+lo\s+de\s+|lo\s+de\s+|de\s+|que\s+)?/i.exec(original)
+    || /^borr[aá]\s+(?:de\s+tu\s+memoria|el\s+recuerdo|lo\s+que\s+te\s+(?:dije|ped[ií])\s+(?:de|sobre))\s+(?:de\s+que\s+|lo\s+de\s+|que\s+)?/i.exec(original);
   if (olvidar) {
     const resto = original.slice(olvidar[0].length).trim().replace(/[.!?]+$/, '');
     return resto.length >= 2 ? { tipo: 'olvidar', texto: resto } : null;

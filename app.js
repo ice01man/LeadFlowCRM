@@ -32,9 +32,11 @@ export function crearApp() {
   app.use(cors({ origin: CORS_ORIGIN.length ? CORS_ORIGIN : false }));
   // JSON chico para todo, salvo la importación de CSV y los resúmenes de tarjeta (el PDF va en base64 y la PC
   // devuelve el texto leído).
-  const jsonChico = express.json({ limit: '200kb' });
-  const jsonGrande = express.json({ limit: '8mb' });
-  const grande = (p) => p.startsWith('/api/crm/importar') || p === '/api/plataforma/finanzas/resumenes' || p.startsWith('/api/ia/trabajador/trabajos/');
+  // El webhook de WhatsApp guarda el cuerpo crudo para verificar la firma de Meta.
+  const crudo = (req, _res, buf) => { if (req.path.startsWith('/api/whatsapp/webhook/')) req.rawBody = buf; };
+  const jsonChico = express.json({ limit: '200kb', verify: crudo });
+  const jsonGrande = express.json({ limit: '15mb' });
+  const grande = (p) => p.startsWith('/api/crm/importar') || p === '/api/plataforma/finanzas/resumenes' || p === '/api/whatsapp/catalogo' || p.startsWith('/api/ia/trabajador/trabajos/') || p === '/api/ia/trabajador/escuchar';
   app.use((req, res, next) => (grande(req.path) ? jsonGrande : jsonChico)(req, res, next));
 
   app.use('/api', api);

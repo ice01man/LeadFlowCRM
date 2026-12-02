@@ -7,6 +7,8 @@ import { Router } from 'express';
 import { limitador } from '../middleware/limitador.js';
 import * as nodo from '../services/nodoIA.js';
 import * as leti from '../services/leti.js';
+import * as letiCRM from '../services/letiCRM.js';
+import * as letiFondo from '../services/letiFondo.js';
 
 export const rutasIA = Router();
 
@@ -21,6 +23,7 @@ trabajador.use(limitador({ max: 120 }));
 trabajador.post('/pedir', async (req, res) => {
   const n = await nodo.autenticarTrabajador(req);
   res.json(await nodo.pedir(n, req.body?.info));
+  letiFondo.tick(); // de paso, Leti corre los agentes en las empresas que lo necesiten
 });
 // La PC queda escuchando a Leti: la respuesta llega apenas hay un mensaje (o vacía a los 25 s).
 trabajador.post('/escuchar', async (req, res) => {
@@ -47,5 +50,9 @@ export function montarPanelIA(plataforma) {
   plataforma.post('/leti/conversaciones/:id/reintentar', async (req, res) => res.json(await leti.reintentar(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/recuerdos/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'recuerdos', req.params.id)));
   plataforma.delete('/leti/frases/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'frases', req.params.id)));
+  // Agenda personal del consultor
+  plataforma.get('/leti/agenda', async (req, res) => res.json(await letiCRM.listarAgenda(req.usuario)));
+  plataforma.post('/leti/agenda', async (req, res) => res.status(201).json(await letiCRM.crearItem(req.usuario, req.body || {})));
+  plataforma.put('/leti/agenda/:id', async (req, res) => res.json(await letiCRM.cambiarItem(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/conversaciones/:id', async (req, res) => res.json(await leti.borrar(req.usuario, req.params.id)));
 }

@@ -7,6 +7,7 @@ const conversacionSchema = new Schema({
   usuarioId: { type: Schema.Types.ObjectId, ref: 'Usuario', required: true },
   titulo: { type: String, default: 'Conversación nueva' },
   ultimaActividad: { type: Date, default: Date.now },
+  lista: { type: Schema.Types.Mixed, default: null },   // la última lista numerada que mostró Leti ("aprobá la 2")
 }, { timestamps: true, minimize: false });
 
 conversacionSchema.index({ usuarioId: 1, ultimaActividad: -1 });

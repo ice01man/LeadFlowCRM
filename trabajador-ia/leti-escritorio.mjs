@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -160,10 +160,12 @@ async function volumen(valor) {
 async function ejecutar({ accion, url, titulo, valor } = {}) {
   switch (accion) {
     case 'poner': {
+      // Si el pedido trae volumen ("…a volumen 25"), se ajusta antes de que empiece a sonar
+      const v = valor !== undefined && valor !== '' ? await volumen(valor) : null;
       await abrir(url);
-      return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC.`;
+      return `Listo, está sonando ${titulo ? `«${titulo}»` : 'la música'} en la PC${v !== null ? `, con el volumen al ${v}%` : ''}.`;
     }
-    case 'abrir': await abrir(url || URL_YTM); return `Abrí YouTube Music en la PC (con ${NAVEGADOR === 'chrome' ? 'Chrome' : 'Firefox'}). Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".`;
+    case 'abrir': if (valor !== undefined && valor !== '') await volumen(valor); await abrir(url || URL_YTM); return `Abrí YouTube Music en la PC (con ${NAVEGADOR === 'chrome' ? 'Chrome' : 'Firefox'}). Decime qué querés escuchar, por ejemplo: "poné Soda Stereo".`;
     case 'pausa': await reproductor('pause'); return 'Pausé la música.';
     case 'seguir': await reproductor('play'); return 'Sigue la música.';
     case 'siguiente': await reproductor('next'); return 'Paso al siguiente tema.';

@@ -7,6 +7,7 @@ import * as musica from './musica.js';
 import * as recuerdos from './letiRecuerdos.js';
 import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
+import * as letiCRM from './letiCRM.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -25,6 +26,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
     'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
     'No tenés acceso a internet, al correo ni al calendario. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
+    'Sobre vos misma decí solo la verdad: sos un modelo que corre en la PC de Paulo, no hablás con otras IAs ni con nadie más, y no te estás entrenando ni actualizando. Aprendés de dos formas: las frases de música que te enseña y lo que te pide que recuerdes ("acordate que…"). Si no sabés algo, decilo.',
     `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
     memoria.length ? `Cosas que ${nombre} te pidió que recuerdes (tenelas en cuenta cuando vengan al caso):\n${memoria.map((r) => `- ${r}`).join('\n')}` : '',
@@ -63,11 +65,12 @@ nodo.alResolver(nodo.TIPO_INTENCION, async (trabajo, respuesta) => {
   if (!m || m.estado !== 'pendiente') return;
   const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
   if (!c) return;
-  const pedido = musica.validarIntencion(respuesta);
+  const pedido = musica.validarIntencion(respuesta, r.texto);
   if (pedido) return atenderAccion(c, pedido, { mensajeId: m._id, aprender: { usuarioId: r.usuarioId, frase: r.texto, pedido } });
   const usuario = { id: r.usuarioId, nombre: r.nombre };
   const mensajes = (await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 })).filter((x) => String(x._id) !== String(m._id));
-  return pedirRespuesta(usuario, c, mensajes, { mensajeId: m._id, biblioteca: r.biblioteca, desde: trabajo.createdAt });
+  // Era un mensaje con pinta de pedido: en automático no se buscan apuntes (citaría cualquier cosa).
+  return pedirRespuesta(usuario, c, mensajes, { mensajeId: m._id, biblioteca: !r.biblioteca || r.biblioteca === 'auto' ? 'no' : r.biblioteca, desde: trabajo.createdAt });
 });
 nodo.alFallar(nodo.TIPO_INTENCION, mensajeFallido);
 nodo.alFallar(nodo.TIPO_LETI, mensajeFallido);
@@ -129,11 +132,20 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
   }
   // LeadFlow: "¿qué tengo hoy?", "¿cómo viene X?", "¿qué tengo para cobrar?" se responden por código.
   const nombresClientes = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
+  // Seguimientos de los agentes y agenda: "¿a quién contacto hoy?", "agendá …", "pasá la 2 al lunes".
+  const pedidoCRM = letiCRM.interpretar(contenido);
+  if (pedidoCRM) {
+    let texto;
+    try { texto = await letiCRM.atender(usuario, c, pedidoCRM); } catch (e) { texto = `No pude hacerlo: ${e.message}`; }
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'crm' });
+    return;
+  }
   const pedidoLF = leadflow.interpretar(contenido, nombresClientes);
   if (pedidoLF && pedidoLF.tipo !== 'contexto') {
     const clientes = await leadflow.datosConsultor();
     const nombre = (usuario.nombre || '').split(/\s+/)[0];
-    const texto = pedidoLF.tipo === 'dia' ? leadflow.textoDia(nombre, clientes)
+    const agendaHoy = pedidoLF.tipo === 'dia' ? await letiCRM.lineasHoy(usuario) : [];
+    const texto = pedidoLF.tipo === 'dia' ? leadflow.textoDia(nombre, clientes, new Date(), agendaHoy)
       : pedidoLF.tipo === 'cobros' ? leadflow.textoCobros(clientes)
         : (() => { const cl = clientes.find((x) => x.nombre === pedidoLF.cliente); return cl ? leadflow.textoCliente(cl) : `${pedidoLF.cliente} no está activo en LeadFlow.`; })();
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'leadflow' });
@@ -162,7 +174,10 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
   const normal = contenido.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (letiFinanzas.PREGUNTA_ABIERTA.test(normal)) partes.push(`Finanzas personales del mes:\n${await letiFinanzas.contexto(usuario)}`);
   const contexto = partes.join('\n\n');
-  return pedirRespuesta(usuario, c, mensajes, { biblioteca, contexto });
+  // En automático, los saludos y mensajes cortos sin pregunta no buscan en los apuntes.
+  const charla = /^(?:hola|buen[oa]s?|gracias|chau|dale|ok|genial|perfecto|jaja)/.test(normal) && normal.split(/\s+/).length < 8;
+  const enAuto = (!biblioteca || biblioteca === 'auto') && (charla || normal.split(/\s+/).length < 3);
+  return pedirRespuesta(usuario, c, mensajes, { biblioteca: enAuto ? 'no' : biblioteca, contexto });
 }
 
 export async function estado(usuario) {
@@ -247,7 +262,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || (lf && lf.tipo !== 'contexto');
+  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto');
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);

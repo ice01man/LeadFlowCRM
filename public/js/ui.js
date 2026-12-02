@@ -78,6 +78,7 @@ const ICONOS = {
   empresas: 'M4 21V7l6-3v17m0 0h10V10l-6-2v13M7 9h.01M7 13h.01M7 17h.01M17 13h.01M17 17h.01',
   plan: 'M8 4h8v3H8zM6 5.5H5a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-1M8 12h8m-8 4h5',
   configuracion: 'M4 7h10m4 0h2M4 17h4m4 0h8M16 5v4M10 15v4',
+  whatsapp: 'M4 20l1.3-3.9A8 8 0 1 1 8 19.1L4 20zM9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 1a4 4 0 0 1-2-2l1-1-1-2L9 9.5z',
   agentes: 'M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z',
   clientes: 'M4 8h16v12H4zM9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8M4 13h16',
   plataforma: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
@@ -107,6 +108,7 @@ export function barra({ usuario, organizacion, esSuperadmin }, activa = '') {
   if (organizacion) {
     links.push(['/inicio', 'Inicio', 'inicio'], ['/contactos', 'Contactos', 'contactos'], ['/pipeline', 'Pipeline', 'pipeline'], ['/tareas', 'Tareas', 'tareas']);
     if (usuario.rol === 'admin') links.push(['/agentes', 'Agentes', 'agentes']);
+    if (['admin', 'consultor', 'vendedor'].includes(usuario.rol)) links.push(['/whatsapp', 'WhatsApp', 'whatsapp']);
     links.push(['/empresas', 'Empresas', 'empresas'], ['/plan', 'Plan de trabajo', 'plan'], ['/configuracion', 'Configuración', 'configuracion']);
   }
   if (esSuperadmin) {

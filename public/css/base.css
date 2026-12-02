@@ -775,3 +775,28 @@ label.en-linea { margin: 0 0 0 8px; }
 @media (min-width: 760px) { .grilla-tarjeta { grid-template-columns: repeat(3, 1fr); } .fila-alta.tarjeta-subir { grid-template-columns: 2fr 1.4fr auto; } }
 .campo-tarjeta { margin: 8px 0 0; }
 .campo-tarjeta input { margin-top: 4px; }
+.leti-agenda { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: .88rem; }
+.leti-agenda li { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; }
+.leti-agenda li input { margin-top: 3px; }
+
+/* ---------- WhatsApp ---------- */
+.wa-grilla { display: grid; grid-template-columns: 1fr; gap: 16px; }
+@media (min-width: 900px) { .wa-grilla { grid-template-columns: 320px 1fr; } }
+.wa-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wa-conv { width: 100%; text-align: left; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; background: var(--panel); color: var(--texto); border: 1px solid var(--borde); padding: 10px 12px; }
+.wa-conv strong { flex: 1 1 100%; }
+.wa-conv.activa { border-color: var(--acento); }
+.wa-conv:hover { background: var(--panel-2); }
+.wa-probar { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 12px; }
+.wa-probar input, .wa-probar button { margin: 0; }
+.wa-hilo { border: 1px solid var(--borde); border-radius: var(--radio-control, 8px); padding: 14px 16px; min-height: 300px; display: flex; flex-direction: column; gap: 10px; }
+.wa-hilo h2 { margin: 0; font-size: 1.05rem; }
+.wa-mensajes { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; padding: 4px; }
+.wa-msj { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: var(--panel-2); }
+.wa-msj p { margin: 0 0 4px; white-space: pre-wrap; }
+.wa-msj.saliente { align-self: flex-end; background: var(--ganado-suave); }
+.wa-msj.borrador { border: 1px dashed var(--hoy, #a86b00); background: var(--hoy-suave); }
+.wa-msj textarea { margin-top: 6px; }
+.wa-responder { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.wa-responder textarea, .wa-responder button { margin: 0; }
+.riesgo { background: var(--hoy-suave); padding: 10px 12px; border-radius: 8px; }

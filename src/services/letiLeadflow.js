@@ -16,7 +16,7 @@ export async function datosConsultor(ahora = new Date()) {
   const orgs = (await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 } })).filter((o) => o.activa !== false);
   return Promise.all(orgs.map(async (o) => {
     const repos = db.org(String(o._id));
-    const [metricas, plan, acciones] = await Promise.all([metricasCRM(repos, ahora), repos.planes.findOne({}), repos.acciones.count({ estado: 'pendiente' })]);
+    const [metricas, plan, acciones, whatsapp] = await Promise.all([metricasCRM(repos, ahora), repos.planes.findOne({}), repos.acciones.count({ estado: 'pendiente' }), repos.waConversaciones.count({ pendiente: true }).catch(() => 0)]);
     const c = await cobros.resumen(repos, plan, ahora);
     const tareasPlan = (plan?.fases || []).flatMap((f) => (f.tareas || []).map((t) => ({ ...t, fase: f.nombre })))
       .filter((t) => !['completada', 'cancelada'].includes(t.estado));
@@ -25,6 +25,7 @@ export async function datosConsultor(ahora = new Date()) {
       uso: semaforoUso(metricas.ultimaActividad, ahora),
       metricas,
       acciones,
+      whatsapp,
       plan: plan ? { titulo: plan.titulo, ...resumenPlan(plan, ahora) } : null,
       tareasPlan,
       cobros: c.items.filter((x) => !['cobrado', 'cancelado'].includes(x.situacion)),
@@ -33,7 +34,7 @@ export async function datosConsultor(ahora = new Date()) {
 }
 
 /** "¿Qué tengo hoy?": lo del consultor, lo que espera revisión, los clientes a mirar y los cobros. */
-export function textoDia(nombre, clientes, ahora = new Date()) {
+export function textoDia(nombre, clientes, ahora = new Date(), agendaHoy = []) {
   const hoy = diaAR(ahora);
   const en7 = diaAR(ahora.getTime() + 7 * 864e5);
   const mias = clientes.flatMap((c) => c.tareasPlan.filter((t) => t.responsable === 'consultor' && t.fechaVencimiento && diaAR(t.fechaVencimiento) <= en7)
@@ -42,6 +43,7 @@ export function textoDia(nombre, clientes, ahora = new Date()) {
   const lineasMias = mias.map((t) => `- ${t.dia < hoy ? 'Atrasada' : t.dia === hoy ? 'Hoy' : fecha(t.fechaVencimiento)}: ${t.titulo} (${t.cliente})`);
   const revisar = clientes.flatMap((c) => [
     c.acciones ? `- ${c.nombre}: ${c.acciones} propuesta${c.acciones === 1 ? '' : 's'} de los agentes esperando aprobación` : null,
+    c.whatsapp ? `- ${c.nombre}: ${c.whatsapp} conversación${c.whatsapp === 1 ? '' : 'es'} de WhatsApp esperando que alguien del equipo responda` : null,
     c.metricas.tareasVencidas ? `- ${c.nombre}: el equipo tiene ${c.metricas.tareasVencidas} tarea${c.metricas.tareasVencidas === 1 ? '' : 's'} vencida${c.metricas.tareasVencidas === 1 ? '' : 's'}` : null,
     c.plan?.atrasadasCliente ? `- ${c.nombre}: ${c.plan.atrasadasCliente} tarea${c.plan.atrasadasCliente === 1 ? '' : 's'} del plan atrasada${c.plan.atrasadasCliente === 1 ? '' : 's'} del lado del cliente` : null,
   ]).filter(Boolean);
@@ -50,13 +52,14 @@ export function textoDia(nombre, clientes, ahora = new Date()) {
     .map((x) => `- ${x.vencido ? 'Vencido' : 'Listo para cobrar'}: ${x.concepto} (${c.nombre}) ${plata(x.monto, x.moneda)}`));
 
   const bloques = [
+    agendaHoy.length ? `**Tu agenda**\n${agendaHoy.join('\n')}` : null,
     lineasMias.length ? `**Lo tuyo en los planes de consultoría**\n${lineasMias.join('\n')}` : null,
     revisar.length ? `**Para revisar en LeadFlow**\n${revisar.join('\n')}` : null,
     mirar.length ? `**Clientes para mirar**\n${mirar.join('\n')}` : null,
     cobrar.length ? `**Cobros**\n${cobrar.join('\n')}` : null,
   ].filter(Boolean);
   const saludo = nombre ? `${nombre}, ` : '';
-  if (!clientes.length) return `${saludo}todavía no tenés clientes cargados en LeadFlow.`;
+  if (!clientes.length && !agendaHoy.length) return `${saludo}todavía no tenés clientes cargados en LeadFlow.`;
   if (!bloques.length) return `${saludo}hoy está tranquilo: no tenés tareas de los planes para esta semana, no hay propuestas de los agentes esperando ni cobros listos. 🙂`;
   return `${saludo}esto es lo que tenés:\n\n${bloques.join('\n\n')}`;
 }

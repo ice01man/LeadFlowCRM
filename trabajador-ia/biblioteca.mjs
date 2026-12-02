@@ -12,7 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
-const EXTENSIONES = new Set(['.pdf', '.txt', '.md', '.docx', '.doc', '.odt', '.pptx']);
+const EXTENSIONES = new Set(['.pdf', '.txt', '.md', '.docx', '.doc', '.odt', '.pptx', '.csv', '.xlsx']);
 // Archivos que nunca se indexan: temporales de Office (~$...), ocultos y los que por el nombre guardan claves.
 const IGNORAR = /^~\$|^\.|recovery|backup[-_ ]?codes|codigos?[-_ ]de[-_ ]recuperacion|contrase(?:ñ|n)as?|passwords?|claves?\b|secret|token|\.env\b/i;
 const TAM_FRAGMENTO = 1100;   // caracteres por fragmento
@@ -86,9 +86,80 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
     return paginas;
   };
 
+  // Planillas (listas de precios): cada fila queda como "Columna: valor | Columna: valor", y las filas se
+  // agrupan en "páginas" cortas para que una fila nunca quede partida entre dos fragmentos.
+  const filasEnPaginas = (filas) => {
+    const datos = filas.map((f) => f.map((x) => String(x ?? '').replace(/\s+/g, ' ').trim())).filter((f) => f.some(Boolean));
+    if (!datos.length) return [];
+    const encabezado = datos[0];
+    const lineas = datos.slice(1).map((f) => f.map((v, i) => (v ? `${encabezado[i] || `Columna ${i + 1}`}: ${v}` : '')).filter(Boolean).join(' | '));
+    const paginas = [];
+    let actual = '';
+    for (const l of lineas) {
+      if (actual && actual.length + l.length + 1 > TAM_FRAGMENTO - 50) { paginas.push(actual); actual = ''; }
+      actual += `${actual ? '\n' : ''}${l}`;
+    }
+    if (actual) paginas.push(actual);
+    return paginas;
+  };
+  const leerCSV = (texto) => {
+    const primera = texto.split(/\r?\n/, 1)[0] || '';
+    const sep = [';', '\t', ','].sort((a, b) => primera.split(b).length - primera.split(a).length)[0];
+    const filas = []; let fila = []; let campo = ''; let comillas = false;
+    for (let i = 0; i < texto.length; i++) {
+      const c = texto[i];
+      if (comillas) {
+        if (c === '"' && texto[i + 1] === '"') { campo += '"'; i++; } else if (c === '"') comillas = false; else campo += c;
+      } else if (c === '"') comillas = true;
+      else if (c === sep) { fila.push(campo); campo = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && texto[i + 1] === '\n') i++; fila.push(campo); filas.push(fila); fila = []; campo = ''; }
+      else campo += c;
+    }
+    if (campo || fila.length) { fila.push(campo); filas.push(fila); }
+    return filas;
+  };
+  async function leerXLSX(ruta) {
+    const desescapar = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
+    const lista = (await correr('unzip', ['-Z1', ruta], 'unzip')).split('\n');
+    let compartidos = [];
+    if (lista.includes('xl/sharedStrings.xml')) {
+      const xml = await correr('unzip', ['-p', ruta, 'xl/sharedStrings.xml'], 'unzip');
+      compartidos = [...xml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => desescapar([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((x) => x[1]).join('')));
+    }
+    const hojas = lista.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+    const paginas = [];
+    const columna = (ref) => ref.replace(/\d+/g, '').split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    for (const h of hojas) {
+      const xml = await correr('unzip', ['-p', ruta, h], 'unzip');
+      const filas = [...xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((r) => {
+        const fila = [];
+        for (const c of r[1].matchAll(/<c\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+          const attrs = c[1]; const cuerpo = c[2] || '';
+          const ref = /r="([A-Z]+\d+)"/.exec(attrs)?.[1];
+          const tipo = /t="(\w+)"/.exec(attrs)?.[1];
+          let v = /<v>([\s\S]*?)<\/v>/.exec(cuerpo)?.[1] ?? '';
+          if (tipo === 's') v = compartidos[Number(v)] ?? '';
+          else if (tipo === 'inlineStr') v = desescapar([...cuerpo.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((x) => x[1]).join(''));
+          else v = desescapar(v);
+          fila[ref ? columna(ref) : fila.length] = v;
+        }
+        return Array.from(fila, (x) => x ?? '');
+      });
+      paginas.push(...filasEnPaginas(filas));
+    }
+    return paginas;
+  }
+
   /** Texto por página. PDF: pdftotext separa las páginas; PowerPoint: una página por diapositiva. */
   async function extraer(ruta) {
     const ext = path.extname(ruta).toLowerCase();
+    if (ext === '.csv') {
+      const buf = fs.readFileSync(ruta);
+      let texto = buf.toString('utf8');
+      if (texto.includes('\uFFFD')) texto = buf.toString('latin1'); // planillas guardadas desde Excel en Windows
+      return filasEnPaginas(leerCSV(texto.replace(/^\uFEFF/, '')));
+    }
+    if (ext === '.xlsx') return leerXLSX(ruta);
     if (ext === '.docx') return enPaginas(xmlATexto(await correr('unzip', ['-p', ruta, 'word/document.xml'], 'unzip')));
     if (ext === '.odt') return enPaginas(xmlATexto(await correr('unzip', ['-p', ruta, 'content.xml'], 'unzip')));
     if (ext === '.doc') return enPaginas(await correr('catdoc', ['-d', 'utf-8', '-w', ruta], 'catdoc'));
@@ -197,14 +268,14 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
    * Busca fragmentos para una pregunta. Solo devuelve los que comparten al menos dos palabras
    * importantes con la pregunta (o la única, si tiene una), para no meter ruido en la respuesta.
    */
-  function buscar(pregunta, materia = null) {
+  function buscar(pregunta, materia = null, { minimo: minimoPedido = 2 } = {}) {
     const t = terminos(pregunta);
     if (!t.length) return [];
     const base = abrir();
     const consulta = t.map((p) => `"${p}"*`).join(' OR ');
     const filas = base.prepare(`SELECT texto, materia, archivo, pagina, bm25(fragmentos) AS puntaje FROM fragmentos WHERE fragmentos MATCH ? ${materia ? 'AND materia = ?' : ''} ORDER BY puntaje LIMIT 20`)
       .all(...(materia ? [consulta, materia] : [consulta]));
-    const minimo = Math.min(2, t.length);
+    const minimo = Math.min(minimoPedido, t.length);
     const elegidos = [];
     const vistos = new Set();
     for (const f of filas) {

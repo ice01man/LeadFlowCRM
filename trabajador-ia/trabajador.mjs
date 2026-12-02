@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -70,6 +70,9 @@ function recursos() {
   return r;
 }
 const biblioteca = crearBiblioteca({ carpeta: BIBLIOTECA_DIR, archivoDb: BIBLIOTECA_DB, log });
+// Catálogos de las empresas para WhatsApp: una carpeta por empresa (los archivos los suben desde LeadFlow).
+const CATALOGO_DIR = process.env.CATALOGO_DIR || path.join(carpeta, 'catalogos');
+const catalogo = crearBiblioteca({ carpeta: CATALOGO_DIR, archivoDb: process.env.CATALOGO_DB || path.join(carpeta, 'catalogos.db'), log: (m) => log(m.replace(/^Biblioteca/, 'Catálogo')) });
 const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen() });
 
 async function ollamaDisponible() {
@@ -205,6 +208,70 @@ async function leerResumenTarjeta({ pdf, clave }) {
   }
 }
 
+// ---------- Catálogos y WhatsApp ----------
+
+const carpetaCatalogo = (id) => {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(id || ''))) throw new Error('Catálogo inválido');
+  return path.join(CATALOGO_DIR, String(id));
+};
+const nombreSeguro = (n) => {
+  const b = path.basename(String(n || '')).replace(/^\.+/, '');
+  if (!b || b.length > 120) throw new Error('Nombre de archivo inválido');
+  return b;
+};
+async function trabajoCatalogo({ accion, catalogo: id, nombre, contenido }) {
+  const dir = carpetaCatalogo(id);
+  const archivo = path.join(dir, nombreSeguro(nombre));
+  if (accion === 'guardar') {
+    if (!contenido) throw new Error('No llegó el archivo');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(archivo, Buffer.from(contenido, 'base64'), { mode: 0o600 });
+    await catalogo.revisar();
+    const mat = catalogo.resumen().materias.find((m) => m.nombre === String(id));
+    return `Guardado en la PC (${mat ? `${mat.documentos} archivo/s en el catálogo` : 'listo'})`;
+  }
+  if (accion === 'borrar') {
+    fs.rmSync(archivo, { force: true });
+    await catalogo.revisar();
+    return 'Borrado';
+  }
+  throw new Error(`Acción de catálogo desconocida: ${accion}`);
+}
+
+/** Números de un texto, sin separadores ("$ 18.500" → "18500"), para comparar respuesta y datos. */
+const numeros = (t) => (String(t).match(/\d[\d.,]*\d|\d/g) || []).map((n) => n.replace(/[.,]/g, ''));
+/** Todo número "importante" de la respuesta (precios, cantidades de 3+ cifras) tiene que estar en los datos. */
+export function numerosVerificados(respuesta, base) {
+  const validos = new Set(numeros(base));
+  return numeros(respuesta).filter((n) => n.length >= 3).every((n) => validos.has(n));
+}
+const SALUDO = /^(?:hola|buen[oa]s?|buen\s+d[ií]a|que\s+tal|qué\s+tal|gracias|muchas\s+gracias|ok|dale|chau|saludos)\b/i;
+
+async function responderWhatsapp({ empresa, catalogo: id, datos = '', mensajes = [], pregunta = '' }) {
+  let encontrados = [];
+  try { encontrados = catalogo.buscar(pregunta, String(id), { minimo: 1 }).slice(0, 4); } catch (e) { log(`Catálogo: no se pudo buscar: ${e.message}`); }
+  const saludo = SALUDO.test(pregunta.trim()) && pregunta.length < 60;
+  if (!encontrados.length && !datos.trim() && !saludo) return JSON.stringify({ derivar: true, motivo: 'No hay nada en el catálogo sobre esto.' });
+  const sistema = [
+    `Sos quien atiende el WhatsApp de ${empresa}. Respondé en español rioplatense, amable y breve (máximo 3 oraciones).`,
+    'Usá SOLO la información de DATOS DEL NEGOCIO y CATÁLOGO. Copiá los precios y números exactamente como aparecen.',
+    'No inventes productos, precios, stock, horarios, envíos ni promociones.',
+    'Si la respuesta no está en esos datos, o el cliente quiere hacer un reclamo, un pago, un pedido especial o hablar con una persona, respondé solamente la palabra: DERIVAR',
+    'Si solo saluda, saludá y preguntá en qué lo podés ayudar. No digas que sos una IA ni que tenés documentos.',
+    `\nDATOS DEL NEGOCIO:\n${datos.trim() || '(sin datos cargados)'}`,
+    `\nCATÁLOGO:\n${encontrados.length ? encontrados.map((f) => f.texto).join('\n---\n') : '(no se encontró nada relacionado)'}`,
+  ].join('\n');
+  const historial = (Array.isArray(mensajes) ? mensajes : []).slice(-6);
+  if (!historial.length || historial.at(-1).content !== pregunta) historial.push({ role: 'user', content: pregunta });
+  while (historial.length && historial[0].role !== 'user') historial.shift();
+  const { texto } = await responderLeti({ sistema, mensajes: historial, maxTokens: 300 });
+  const respuesta = texto.replace(/^["“]|["”]$/g, '').trim();
+  if (!respuesta || /\bDERIVAR\b/.test(respuesta)) return JSON.stringify({ derivar: true, motivo: 'La respuesta no estaba en los datos del negocio.' });
+  const base = [datos, pregunta, ...encontrados.map((f) => f.texto), ...historial.map((m) => m.content)].join('\n');
+  if (!numerosVerificados(respuesta, base)) return JSON.stringify({ derivar: true, motivo: 'La respuesta tenía un número que no está en el catálogo (no se envió).' });
+  return JSON.stringify({ respuesta, fuentes: [...new Set(encontrados.map((f) => f.archivo))] });
+}
+
 /** Resuelve un trabajo según su tipo y devuelve el resultado a LeadFlow. */
 async function resolver(t) {
   try {
@@ -215,10 +282,12 @@ async function resolver(t) {
     else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
+    else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
+    else if (t.tipo === 'whatsapp_responder') texto = await responderWhatsapp(t.entrada || {});
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
-    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:`, tarjeta_resumen: 'Resumen de tarjeta leído' }[t.tipo] || 'Trabajo';
+    const que = { leti_chat: `Leti respondió${fuentes.length ? ` (con ${fuentes.length} fragmento/s de la biblioteca)` : ''}`, leti_intencion: `Pedido interpretado (${texto.slice(0, 80)})`, pc_accion: `Acción "${t.entrada?.accion}" hecha:`, tarjeta_resumen: 'Resumen de tarjeta leído', catalogo: `Catálogo (${t.entrada?.accion})`, whatsapp_responder: 'WhatsApp respondido' }[t.tipo] || 'Trabajo';
     log(`${que} ${t.id} en ${Math.round((Date.now() - inicio) / 1000)} s.`);
   } catch (e) {
     ollamaCache.cuando = 0; // por si se cayó Ollama, se vuelve a revisar
@@ -305,7 +374,10 @@ if (unaVez) {
 
 escucharLeti(); // corre en paralelo, todo el día
 // La biblioteca se revisa al arrancar y cada 10 minutos (indexa lo nuevo, quita lo borrado).
-const revisarBiblioteca = () => biblioteca.revisar().catch((e) => log(`Biblioteca: ${e.message}`));
+const revisarBiblioteca = () => {
+  biblioteca.revisar().catch((e) => log(`Biblioteca: ${e.message}`));
+  catalogo.revisar().catch((e) => log(`Catálogo: ${e.message}`));
+};
 setTimeout(revisarBiblioteca, 15e3);
 setInterval(revisarBiblioteca, 10 * 60e3);
 for (;;) {

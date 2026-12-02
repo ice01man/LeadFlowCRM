@@ -3,13 +3,14 @@
 import { db } from '../store/index.js';
 import { armEfectivo, TIPOS_ACCION } from './config.js';
 import * as seguimiento from './seguimiento.js';
+import * as fidelizacion from './fidelizacion.js';
 import * as tareas from '../services/tareas.js';
 import * as actividades from '../services/actividades.js';
 import { badRequest, conflicto } from '../utils/errores.js';
 import * as nodoIA from '../services/nodoIA.js';
 
 const DIA = 864e5;
-const AGENTES_ACTIVOS = [seguimiento];
+const AGENTES_ACTIVOS = [seguimiento, fidelizacion];
 
 const evento = (quien, que) => ({ fecha: new Date(), quien, que });
 

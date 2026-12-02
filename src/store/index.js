@@ -30,6 +30,9 @@ export const db = {
       bitacora: repoTenant(this._negocio.bitacora, id),
       cobros: repoTenant(this._negocio.cobros, id),
       acciones: repoTenant(this._negocio.acciones, id),
+      waConversaciones: repoTenant(this._negocio.waConversaciones, id),
+      waMensajes: repoTenant(this._negocio.waMensajes, id),
+      catalogo: repoTenant(this._negocio.catalogo, id),
     };
   },
 };
@@ -69,6 +72,11 @@ export async function iniciarStore() {
     const AccionAgente = (await import('../models/AccionAgente.js')).default;
     await AccionAgente.init();
     db._negocio.acciones = repoMongo(AccionAgente);
+    const wa = await import('../models/Whatsapp.js');
+    await Promise.all([wa.WhatsappConversacion.init(), wa.WhatsappMensaje.init(), wa.CatalogoArchivo.init()]);
+    db._negocio.waConversaciones = repoMongo(wa.WhatsappConversacion);
+    db._negocio.waMensajes = repoMongo(wa.WhatsappMensaje);
+    db._negocio.catalogo = repoMongo(wa.CatalogoArchivo);
     const NodoIA = (await import('../models/NodoIA.js')).default;
     const TrabajoIA = (await import('../models/TrabajoIA.js')).default;
     await Promise.all([NodoIA.init(), TrabajoIA.init()]);
@@ -89,10 +97,12 @@ export async function iniciarStore() {
     const FinanzaMovimiento = (await import('../models/FinanzaMovimiento.js')).default;
     const FinanzaFijo = (await import('../models/FinanzaFijo.js')).default;
     const FinanzaResumen = (await import('../models/FinanzaResumen.js')).default;
-    await Promise.all([FinanzaMovimiento.init(), FinanzaFijo.init(), FinanzaResumen.init()]);
+    const AgendaItem = (await import('../models/AgendaItem.js')).default;
+    await Promise.all([FinanzaMovimiento.init(), FinanzaFijo.init(), FinanzaResumen.init(), AgendaItem.init()]);
     db.plataforma.finanzasMovimientos = repoMongo(FinanzaMovimiento);
     db.plataforma.finanzasFijos = repoMongo(FinanzaFijo);
     db.plataforma.finanzasResumenes = repoMongo(FinanzaResumen);
+    db.plataforma.agenda = repoMongo(AgendaItem);
   } else {
     db.plataforma.organizaciones = repoMemoria({ unique: ['nombre'], defaults: { cuit: '', verticalCodigo: '', plan: 'prueba', llmActivo: true, activa: true } });
     db.plataforma.usuarios = repoMemoria({ unique: ['email'], defaults: { telefono: '', activo: true, organizacionId: null } });
@@ -100,13 +110,17 @@ export async function iniciarStore() {
     db.plataforma.diagnosticos = repoMemoria({ defaults: { organizacionId: null, moneda: 'ARS', datos: {}, resultados: {}, notas: '' } });
     db.plataforma.nodosIA = repoMemoria({ unique: ['codigo'], defaults: { nombre: 'PC de IA', activo: true, claveHash: '', claveCreada: null, horaInicio: 6, horaFin: 20, cadaMinutos: 10, ultimoLatido: null, info: {}, ultimaEscucha: null, leti: {} } });
     db.plataforma.trabajosIA = repoMemoria({ defaults: { organizacionId: null, entrada: {}, ref: {}, estado: 'pendiente', intentos: 0, tomadoEn: null, terminadoEn: null, resultado: '', error: '' } });
-    db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null } });
+    db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null, lista: null } });
     db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', accion: '', fuentes: [], error: '', segundos: null } });
     db.plataforma.letiRecuerdos = repoMemoria({ defaults: {} });
     db.plataforma.letiFrases = repoMemoria({ defaults: { ejemplo: '', pedido: {}, usos: 1, ultimoUso: null } });
     db.plataforma.finanzasMovimientos = repoMemoria({ defaults: { naturaleza: 'variable', categoria: 'Otros', moneda: 'ARS', origen: 'manual' } });
     db.plataforma.finanzasFijos = repoMemoria({ defaults: { categoria: 'Otros', moneda: 'ARS', activo: true } });
     db.plataforma.finanzasResumenes = repoMemoria({ defaults: { estado: 'listo', archivo: '', marca: '', banco: '', montos: {}, usd: {}, tasas: {}, fechas: {}, encontrados: [], revision: [], error: '', cargado: '', movimientos: [], trabajoId: null } });
+    db.plataforma.agenda = repoMemoria({ defaults: { fecha: null, conHora: false, estado: 'pendiente', organizacionId: null, cliente: '', origen: 'leti', hechaEn: null } });
+    db._negocio.waConversaciones = repoMemoria({ defaults: { nombre: '', contactoId: null, modo: 'leti', ultimaEntrante: null, ultimaActividad: null, sinLeer: 0, pendiente: false } });
+    db._negocio.waMensajes = repoMemoria({ defaults: { texto: '', estado: 'recibido', fuentes: [], waId: '', trabajoId: '', error: '', enviadoPor: '' } });
+    db._negocio.catalogo = repoMemoria({ defaults: { tamano: 0, estado: 'subiendo', detalle: '', trabajoId: '' } });
     db._negocio.acciones = repoMemoria({ defaults: { motivo: '', prioridad: 0, entidad: {}, propuesta: {}, editada: false, automatica: false, estado: 'pendiente', motivoRechazo: '', resultado: null, resueltaPor: '', resueltaEn: null, eventos: [] } });
     db._negocio.empresas = repoMemoria({ defaults: { cuit: '', segmento: '', direccion: '', municipio: '', localidad: '', telefono: '', sitioWeb: '', notas: '', busqueda: '', activa: true } });
     db._negocio.contactos = repoMemoria({ defaults: { empresaId: null, empresaNombre: '', owner: null, apellido: '', email: '', telefono: '', telefonoNormalizado: '', cargo: '', segmento: '', direccion: '', municipio: '', localidad: '', lifecycleStage: 'lead', etiquetas: [], notas: '', origen: 'manual', scoreBANT: 0, scoreIA: 0, scoreChurn: 0, fechaUltimaInteraccion: null, fechaUltimaCompra: null, busqueda: '', activo: true } });

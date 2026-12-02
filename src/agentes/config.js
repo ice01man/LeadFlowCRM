@@ -6,6 +6,10 @@ export const AGENTES = {
     nombre: 'Seguimiento',
     descripcion: 'Detecta contactos dormidos, oportunidades trabadas en una etapa y tareas vencidas, y propone la próxima acción.',
   },
+  fidelizacion: {
+    nombre: 'Fidelización',
+    descripcion: 'Cuida a los que ya compraron: clientes que se están enfriando, aniversarios como cliente y los mejores clientes sin contacto reciente.',
+  },
 };
 
 /**
@@ -14,7 +18,8 @@ export const AGENTES = {
  *  autonomia: lo que viene configurado de fábrica.
  */
 export const TIPOS_ACCION = {
-  crear_tarea: { nombre: 'Crear una tarea', externa: false, autonomia: 'aprobacion' },
+  // Las tareas se crean solas por defecto (no salen de la empresa); la empresa puede pedir aprobarlas.
+  crear_tarea: { nombre: 'Crear una tarea', externa: false, autonomia: 'automatica' },
   reprogramar_tarea: { nombre: 'Reprogramar una tarea vencida', externa: false, autonomia: 'aprobacion' },
   enviar_mensaje: { nombre: 'Enviar un mensaje al contacto', externa: true, autonomia: 'aprobacion' },
 };
@@ -26,6 +31,8 @@ export const REGLAS = {
   diasDormido: { nombre: 'Días sin interacción para considerar dormido a un contacto', defecto: 60, min: 7, max: 365 },
   diasEtapaTrabada: { nombre: 'Días en la misma etapa para considerar trabada una oportunidad', defecto: 21, min: 3, max: 180 },
   diasTareaVencida: { nombre: 'Días de atraso para proponer reprogramar una tarea', defecto: 3, min: 1, max: 60 },
+  diasEnfriando: { nombre: 'Días sin comprar para considerar que un cliente se está enfriando (mínimo)', defecto: 30, min: 7, max: 365 },
+  diasCuidarTop: { nombre: 'Días sin contacto para llamar a uno de los mejores clientes', defecto: 30, min: 7, max: 365 },
   diasSilencio: { nombre: 'Días sin volver a proponer algo que se rechazó', defecto: 30, min: 1, max: 365 },
   maxPorCorrida: { nombre: 'Máximo de acciones nuevas por corrida', defecto: 30, min: 1, max: 200 },
 };

@@ -15,6 +15,7 @@ import { plataforma, rutasConsultoria } from './consultoria.js';
 import { rutasAgentes } from './agentes.js';
 import { rutasIA, montarPanelIA } from './ia.js';
 import { montarFinanzas } from './finanzas.js';
+import { rutasWhatsapp } from './whatsapp.js';
 
 export const api = Router();
 
@@ -74,6 +75,7 @@ api.use('/crm', crm);
 api.use('/plataforma', plataforma);
 api.use('/consultoria', rutasConsultoria);
 api.use('/agentes', rutasAgentes);
+api.use('/whatsapp', rutasWhatsapp);
 montarPanelIA(plataforma);
 montarFinanzas(plataforma);
 api.use('/ia', rutasIA);
