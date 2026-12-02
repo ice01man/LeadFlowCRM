@@ -60,6 +60,7 @@ export function interpretar(textoOriginal = '') {
     /\b(?:velocidad|internet|wifi|wi-fi|conexion|red)\b/.test(txt) ? 'velocidad' : null,
     /\b(?:disco|discos|hdd|ssd|espacio)\b/.test(txt) ? 'disco' : null,
     /\b(?:pc|compu|memoria|todo|servicios)\b/.test(txt) ? 'estado' : null,
+    /\b(?:temperatura|temp|calor|procesador|cpu)\b/.test(txt) ? 'temperatura' : null,
   ].filter(Boolean);
   if ((x = /^(?:cada|todas\s+las|todos\s+los|una\s+vez\s+(?:por|al))\s+(hora|horas|\d+\s+horas|\d+\s+minutos|media\s+hora|dia|dias|manana)s?\s*,?\s*(?:revisa(?:me)?|medi(?:me)?|controla(?:me)?|chequea(?:me)?|fijate|vigila)\s+(.+)$/.exec(t))
     || (x = /^(?:revisa(?:me)?|medi(?:me)?|controla(?:me)?|chequea(?:me)?|vigila)\s+(.+?)\s+(?:cada|todas\s+las|todos\s+los|una\s+vez\s+(?:por|al))\s+(hora|horas|\d+\s+horas|\d+\s+minutos|media\s+hora|dia|dias|manana)s?$/.exec(t))) {
@@ -71,6 +72,8 @@ export function interpretar(textoOriginal = '') {
   }
   if ((x = /^(?:deja|dejá|para|pará|frena|cancela|no)\s+(?:de\s+)?(?:revisar|medir|controlar|vigilar|chequear)\s+(.+)$/.exec(t))) return { tipo: 'dejar', acciones: queVigilar(x[1]), todo: /\btodo\b/.test(x[1]) };
   if (/^(?:que\s+(?:estas|tenes)\s+(?:vigilando|revisando|controlando)|que\s+revisiones\s+(?:tenes|hay)(?:\s+programadas)?)$/.test(t)) return { tipo: 'vigilancias' };
+  if (/^(?:(?:que|cual\s+es\s+la|como\s+esta\s+la|a\s+cuanto\s+esta\s+la)\s+)?(?:temperatura|temp)\s+(?:tiene\s+|hay\s+en\s+|de\s+|del\s+)?(?:la\s+|el\s+)?(?:pc|procesador|cpu|compu)$/.test(t)
+    || /^(?:esta|se\s+esta)\s+(?:calentando|caliente)\s+(?:la\s+|el\s+)?(?:pc|compu|procesador)$|^a\s+cuanto\s+esta\s+el\s+procesador$/.test(t)) return { tipo: 'accion', accion: 'estado', explicacion: 'temperatura' };
   if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
   // Comando literal: "ejecutá: du -sh ~/Descargas"
   if ((x = /^(?:ejecuta|ejecutar|corre|correr|tira)(?:\s+en\s+la\s+(?:pc|compu))?\s*:\s*([\s\S]+)$/i.exec(original.normalize('NFD').replace(/[̀-ͯ]/g, '')))) {
@@ -115,7 +118,9 @@ const textoPregunta = (tarea) => tarea.accion === 'comando'
   : `¿${ACCIONES[tarea.accion].nombre}? Necesito tu OK para esto.`;
 
 /** Atiende un pedido sobre la PC desde el chat. Devuelve { texto, estado, pcTareaId }. */
-const NOMBRE_VIGILAR = { velocidad: 'la velocidad de internet y el Wi-Fi', disco: 'los discos', estado: 'el estado de la PC' };
+const NOMBRE_VIGILAR = { velocidad: 'la velocidad de internet y el Wi-Fi', disco: 'los discos', estado: 'el estado de la PC', temperatura: 'la temperatura del procesador' };
+const ACCION_DE = { temperatura: 'estado' };
+const TEMP_ALTA = 90;
 const cadaTexto = (m) => (m >= 1440 ? 'una vez por día' : m % 60 === 0 ? (m === 60 ? 'cada hora' : `cada ${m / 60} horas`) : `cada ${m} minutos`);
 
 export async function atender(usuario, c, mensajeLetiId, pedido) {
@@ -251,6 +256,15 @@ export function alertas(e) {
   return a;
 }
 
+export function textoTemperatura(r) {
+  const t = r.temperatura;
+  if (!Number.isFinite(t)) return 'La PC no me informa la temperatura (no encontré sensores).';
+  const g = Math.round(t);
+  const como = g >= TEMP_ALTA ? 'muy caliente: está bajando la velocidad para protegerse. Conviene limpiar el polvo del ventilador.'
+    : g >= 70 ? 'trabajando fuerte, pero dentro de lo normal para esta PC.' : g >= 55 ? 'tibio, normal.' : 'fresco, todo bien.';
+  return `El procesador está a **${g} °C**: ${como}${r.carga > r.nucleos ? ` (Ahora tiene mucha carga: ${r.carga.toFixed(1).replace('.', ',')}.)` : ''}`;
+}
+
 export function textoResultado(r) {
   const e = r;
   switch (r.accion) {
@@ -316,7 +330,8 @@ nodo.alResolver(nodo.TIPO_SISTEMA, async (t, texto) => {
   await db.plataforma.pcTareas.update(tarea._id, { estado: 'hecha', resultado: r });
   if (tarea.origen === 'diaria') return revisionDiariaLista(tarea, r);
   if (tarea.origen === 'vigilancia') return vigilanciaLista(tarea, r);
-  if (tarea.mensajeId) await db.plataforma.letiMensajes.update(tarea.mensajeId, { texto: textoResultado(r), estado: 'listo', accion: 'pc' });
+  const textoFinal = tarea.explicacion === 'temperatura' && r.accion === 'estado' ? textoTemperatura(r) : textoResultado(r);
+  if (tarea.mensajeId) await db.plataforma.letiMensajes.update(tarea.mensajeId, { texto: textoFinal, estado: 'listo', accion: 'pc' });
 });
 nodo.alFallar(nodo.TIPO_SISTEMA, async (t, error) => {
   const tarea = await db.plataforma.pcTareas.get(t.ref?.tareaId);
@@ -370,7 +385,7 @@ export async function vigilar(ahora = new Date()) {
     if (v.ultima && ahora - new Date(v.ultima) < (v.cadaMinutos - 2) * 60e3) continue;
     await db.plataforma.pcVigilancias.update(v._id, { ultima: ahora });
     for (const accion of v.acciones) {
-      const t = await db.plataforma.pcTareas.create({ usuarioId: v.usuarioId, accion, origen: 'vigilancia', estado: 'esperando', explicacion: String(v._id) });
+      const t = await db.plataforma.pcTareas.create({ usuarioId: v.usuarioId, accion: ACCION_DE[accion] || accion, origen: 'vigilancia', estado: 'esperando', explicacion: `${v._id}:${accion}` });
       await encolar(t);
       lanzadas += 1;
     }
@@ -412,8 +427,11 @@ async function vigilanciaLista(tarea, r) {
       .filter((x) => String(x._id) !== String(tarea._id)).map((x) => x.resultado?.internet?.bajada).filter((n) => Number.isFinite(n));
     if (previas.length >= 3) promedio = previas.reduce((a, b) => a + b, 0) / previas.length;
   }
-  const problemas = problemasVigilancia(r, promedio);
-  const v = tarea.explicacion ? await db.plataforma.pcVigilancias.get(tarea.explicacion) : null;
+  const [vid, tipo = r.accion] = String(tarea.explicacion || '').split(':');
+  const problemas = tipo === 'temperatura'
+    ? (Number.isFinite(r.temperatura) && r.temperatura >= TEMP_ALTA ? [`el procesador está a ${Math.round(r.temperatura)} °C: si sigue así, limpiá el polvo del ventilador`] : [])
+    : problemasVigilancia(r, promedio);
+  const v = vid ? await db.plataforma.pcVigilancias.get(vid) : null;
   const clave = problemas.join('|');
   if (!problemas.length) {
     if (v?.ultimoAviso) await db.plataforma.pcVigilancias.update(v._id, { ultimoAviso: '' });
@@ -422,7 +440,7 @@ async function vigilanciaLista(tarea, r) {
   // No repetir el mismo aviso más de una vez cada 6 horas
   if (v && v.ultimoAviso === clave && v.ultimoAvisoEn && Date.now() - new Date(v.ultimoAvisoEn) < 6 * 3600e3) return;
   if (v) await db.plataforma.pcVigilancias.update(v._id, { ultimoAviso: clave, ultimoAvisoEn: new Date() });
-  await avisar(tarea.usuarioId, `Aviso de la revisión de ${NOMBRE_VIGILAR[r.accion]}: ${problemas.join('; ')}.`);
+  await avisar(tarea.usuarioId, `Aviso de la revisión de ${NOMBRE_VIGILAR[tipo] || NOMBRE_VIGILAR[r.accion]}: ${problemas.join('; ')}.`);
 }
 
 /** "¿Cómo vino internet hoy?": resumen de las mediciones de las últimas 24 h. */
