@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -76,6 +76,40 @@ function correr(cmd, args, { timeout = 15e3 } = {}) {
   return new Promise((ok) => {
     execFile(cmd, args, { timeout }, (error, stdout, stderr) => ok({ error, salida: String(stdout || '').trim(), errores: String(stderr || '').trim() }));
   });
+}
+
+/**
+ * Extensión mínima para los navegadores Chromium (Helium, Chrome…): en YouTube Music pasa cada tema
+ * a modo "Canción" (solo audio), así no se baja video que nadie mira. No lee ni envía nada.
+ */
+const EXTENSION = path.join(HOME, '.config', 'leti-musica-extension');
+function prepararExtension() {
+  fs.mkdirSync(EXTENSION, { recursive: true });
+  fs.writeFileSync(path.join(EXTENSION, 'manifest.json'), JSON.stringify({
+    manifest_version: 3, name: 'Leti: música solo audio', version: '1.0',
+    description: 'Pone YouTube Music en modo Canción (solo audio).',
+    content_scripts: [{ matches: ['https://music.youtube.com/*'], js: ['solo-audio.js'], run_at: 'document_idle' }],
+  }, null, 2));
+  fs.writeFileSync(path.join(EXTENSION, 'solo-audio.js'), `// Generado por leti-escritorio.mjs
+(() => {
+  let ultimo = '';
+  const botonCancion = () => {
+    const t = document.querySelector('ytmusic-av-toggle');
+    if (!t) return null;
+    return t.querySelector('.song-button')
+      || [...t.querySelectorAll('button, tp-yt-paper-button, div[role="button"], yt-formatted-string')].find((b) => /^(canci[oó]n|song)$/i.test((b.textContent || '').trim()));
+  };
+  // En cada tema nuevo toca "Canción" (y repite dos veces más por si la página tardó en cargar el botón).
+  let pendientes = 0;
+  setInterval(() => {
+    const titulo = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || location.href;
+    if (titulo !== ultimo) { ultimo = titulo; pendientes = 3; }
+    if (!pendientes) return;
+    const b = botonCancion();
+    if (b) { b.click(); pendientes -= 1; }
+  }, 3000);
+})();
+`);
 }
 
 /** Perfil de Firefox solo para la música: deja sonar sin un clic y abre los pedidos en la misma pestaña. */
@@ -151,13 +185,15 @@ async function abrir(url) {
   const PERFIL = perfilDe(nav);
   actual = nav;
   prepararPerfil(nav, PERFIL);
+  if (nav.tipo === 'chromium') prepararExtension();
   // Se abre dentro de un grupo propio con límites; si Firefox (snap) se muda a otro, se limita ese después.
   const comando = nav.tipo === 'chromium' ? [nav.bin,
     `--user-data-dir=${PERFIL}`, `--app=${url}`, // una sola ventana, sin pestañas ni barras
     '--autoplay-policy=no-user-gesture-required', // que suene sin un clic
     '--no-first-run', '--no-default-browser-check', '--password-store=basic', // sin carteles ni pedido del llavero
-    '--renderer-process-limit=2', '--disk-cache-size=52428800', '--disable-features=Translate,MediaRouter,OptimizationHints',
+    '--renderer-process-limit=2', '--disk-cache-size=52428800', '--disable-features=Translate,MediaRouter,OptimizationHints,DisableLoadExtensionCommandLineSwitch',
     '--enable-features=VaapiVideoDecodeLinuxGL,VaapiVideoDecoder', // video por hardware cuando haya
+    `--load-extension=${EXTENSION}`, // modo "Canción": solo audio
   ] : ['firefox', '--profile', PERFIL, url];
   const args = ['--user', '--scope', '--collect', '--quiet', ...LIMITES.flatMap((l) => ['-p', l]), ...comando];
   const hijo = spawn('systemd-run', args, { detached: true, stdio: 'ignore' });
