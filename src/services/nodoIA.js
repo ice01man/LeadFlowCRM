@@ -232,6 +232,22 @@ async function tomarTrabajos(filtro, reservaMinutos, ahora) {
 }
 
 /**
+ * La PC avisa que sigue con un trabajo largo (renueva la reserva para que no se le vuelva a ofrecer)
+ * y, si manda un texto, cómo viene ("Instalando 40 de 121…").
+ */
+const alAvanzar = new Map();
+export function alAvanzarTipo(tipo, fn) { alAvanzar.set(tipo, fn); }
+export async function avance(id, { texto } = {}, ahora = new Date()) {
+  const t = await db.plataforma.trabajosIA.get(id).catch(() => null);
+  if (!t) return { seguir: false };
+  if (t.estado !== 'tomado') return { seguir: false }; // cancelado ("Detener") o ya resuelto
+  await db.plataforma.trabajosIA.update(t._id, { tomadoEn: ahora });
+  const fn = alAvanzar.get(t.tipo);
+  if (fn && texto) await fn(t, String(texto).slice(0, 200)).catch(() => null);
+  return { seguir: true };
+}
+
+/**
  * La PC queda escuchando a Leti: la consulta se mantiene abierta hasta 25 segundos y vuelve apenas
  * hay un mensaje. Es también un latido (Leti funciona a toda hora, sin el horario de los agentes).
  */

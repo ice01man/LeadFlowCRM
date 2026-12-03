@@ -3,6 +3,7 @@
 # Se instala como root en /usr/local/sbin/leti-admin y se habilita en sudo solo para este archivo.
 # No recibe comandos libres: solo los subcomandos de abajo.
 set -u
+set -o pipefail   # si apt falla, el error no queda tapado por el filtro de salida
 export DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COMPOSE=/opt/leadflow-trabajador/docker-compose.yml
@@ -22,13 +23,16 @@ case "${1:-}" in
     ;;
   seguridad)
     if command -v unattended-upgrade >/dev/null; then
-      apt-get update -qq && unattended-upgrade -v 2>&1 | tail -20
+      apt-get update -q 2>&1 && unattended-upgrade -v 2>&1
     else
       echo "Falta unattended-upgrades (sudo apt install unattended-upgrades)"; exit 1
     fi
     ;;
   actualizar)
-    apt-get update -qq && apt-get -y -o Dpkg::Options::=--force-confold upgrade 2>&1 | tail -25
+    # Primero termina lo que haya quedado a medias (un corte, dependencias rotas) y después actualiza.
+    dpkg --configure -a 2>&1
+    apt-get update -q 2>&1 && apt-get -y -o Dpkg::Options::=--force-confold -f install 2>&1 \
+      && apt-get -y -o Dpkg::Options::=--force-confold upgrade 2>&1
     ;;
   smart)
     command -v smartctl >/dev/null || { echo "Falta smartmontools (sudo apt install smartmontools)"; exit 1; }

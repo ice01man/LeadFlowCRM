@@ -323,7 +323,8 @@ export async function enviar(usuario, body = {}) {
     c = await db.plataforma.letiConversaciones.create({ usuarioId: usuario.id, titulo, ultimaActividad: new Date() });
   }
   const anteriores = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
-  if (anteriores.some((m) => m.estado === 'pendiente')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
+  // Una tarea de la PC en curso (actualizar, medir…) no bloquea la charla: solo espera la respuesta del modelo.
+  if (anteriores.some((m) => m.estado === 'pendiente' && m.accion !== 'pc')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
   const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
   await enrutar(usuario, c, contenido, [...anteriores, propio], { biblioteca: body.biblioteca });
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });

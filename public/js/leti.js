@@ -127,7 +127,8 @@ function burbuja(m) {
     }));
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-        'Pensando…', detener));
+        'Pensando…', detener),
+      m.avance ? el('div', { class: 'suave chico-texto' }, m.avance) : null);
   }
   if (m.estado === 'error') {
     const reintentar = el('button', { type: 'button', class: 'secundario chico' }, 'Reintentar');
@@ -175,11 +176,13 @@ function dibujarHilo() {
   const msgs = actual?.mensajes || [];
   poner(vaciar(hilo), msgs.length ? msgs.map(burbuja) : bienvenida());
   hilo.scrollTop = hilo.scrollHeight;
-  const esperando = msgs.some((m) => m.estado === 'pendiente');
+  // Lo que hace la PC (actualizar, medir…) corre aparte: se puede seguir charlando mientras tanto.
+  const esperando = msgs.some((m) => m.estado === 'pendiente' && m.accion !== 'pc');
+  const algoEnCurso = msgs.some((m) => m.estado === 'pendiente');
   entrada.disabled = esperando;
   enviar.disabled = esperando;
   clearTimeout(sondeo);
-  if (esperando) sondeo = setTimeout(refrescar, 2000);
+  if (algoEnCurso) sondeo = setTimeout(refrescar, esperando ? 2000 : 4000);
   else if (!tactil) entrada.focus();
   zonaBorrar.hidden = !actual?.conversacion;
   dibujarLista();

@@ -19,7 +19,7 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -274,7 +274,37 @@ async function responderWhatsapp({ empresa, catalogo: id, datos = '', mensajes =
 }
 
 /** Resuelve un trabajo según su tipo y devuelve el resultado a LeadFlow. */
+// ---------- Carriles: cada clase de trabajo va por el suyo, así una tarea larga no frena a las demás ----------
+// ia: lo que usa el modelo (de a uno, Ollama atiende uno por vez) · pc: revisiones cortas · pc-largo: actualizar,
+// instalar, limpiar · escritorio: música (al instante).
+const carriles = new Map();
+const enCurso = new Set(); // ids que se están haciendo (si LeadFlow los vuelve a mandar, no se repiten)
+function carrilDe(t) {
+  if (t.tipo === 'pc_accion') return 'escritorio';
+  if (t.tipo === 'pc_sistema') return ['actualizar', 'seguridad', 'limpiar', 'instalar'].includes(t.entrada?.accion) ? 'pc-largo' : 'pc';
+  return 'ia';
+}
+const avances = new Map(); // id → último texto de avance
+function aCarril(t) {
+  if (enCurso.has(t.id)) return;
+  enCurso.add(t.id);
+  // Desde que llega (aunque espere su turno) le avisa cada minuto a LeadFlow que lo tiene; si no, a los 5 min lo daría por perdido.
+  const latido = setInterval(() => { leadflow(`/trabajos/${t.id}/avance`, avances.get(t.id) ? { texto: avances.get(t.id) } : {}).catch(() => null); }, 60e3);
+  const nombre = carrilDe(t);
+  const previo = carriles.get(nombre) || Promise.resolve();
+  const siguiente = previo.then(() => resolver(t)).catch(() => {}).finally(() => { clearInterval(latido); enCurso.delete(t.id); avances.delete(t.id); });
+  carriles.set(nombre, siguiente);
+}
+const esperarCarriles = () => Promise.all([...carriles.values()]);
+
 async function resolver(t) {
+  let ultimoEnvio = 0;
+  const avisar = (texto) => {
+    avances.set(t.id, texto);
+    if (Date.now() - ultimoEnvio < 15e3) return; // como mucho cada 15 s
+    ultimoEnvio = Date.now();
+    leadflow(`/trabajos/${t.id}/avance`, { texto }).catch(() => null);
+  };
   try {
     const inicio = Date.now();
     let texto;
@@ -285,7 +315,7 @@ async function resolver(t) {
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
     else if (t.tipo === 'whatsapp_responder') texto = await responderWhatsapp(t.entrada || {});
-    else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {});
+    else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {}, avisar);
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
@@ -318,7 +348,7 @@ async function ciclo() {
   if (!r.trabajos.length) { log(`Consulta OK, sin trabajos.${ollama ? '' : ' Ojo: Ollama no está disponible.'}`); return; }
   log(`${r.trabajos.length} trabajo(s) para hacer.`);
   if (!ollama) { log('Ollama no está disponible: los trabajos vuelven a la cola y se reintentan más tarde.'); return; }
-  for (const t of r.trabajos) await resolver(t);
+  for (const t of r.trabajos) aCarril(t);
 }
 
 /** Una escucha de Leti: LeadFlow la tiene abierta hasta 25 s y devuelve los mensajes que lleguen. */
@@ -326,9 +356,9 @@ async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
-    if (!ollama && t.tipo !== 'pc_accion') { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
-    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.' }[t.tipo] || 'Mensaje para Leti.');
-    await resolver(t);
+    if (!ollama && !['pc_accion', 'pc_sistema'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');
+    aCarril(t); // no espera: la escucha sigue atendiendo mientras tanto
   }
 }
 
@@ -364,11 +394,13 @@ log(`Trabajador de IA ${VERSION} · LeadFlow: ${CONF.leadflow} · Ollama: ${CONF
 if (unaVez) {
   try {
     await ciclo();
+    await esperarCarriles();
     await biblioteca.revisar();
     const b = biblioteca.resumen();
     log(`Biblioteca (${BIBLIOTECA_DIR}): ${b.documentos} documento/s en ${b.materias.length} materia/s${b.conError ? `, ${b.conError} con problemas` : ''}.`);
     log('Escuchando a Leti (hasta 25 s)…');
     await escucha();
+    await esperarCarriles();
     log('Escucha de Leti OK.');
     process.exit(0);
   } catch (e) { log(`Error: ${e.message}`); process.exit(1); }

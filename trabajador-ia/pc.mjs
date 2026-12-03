@@ -5,7 +5,7 @@
 //   máximo, y antes se revisan contra una lista de cosas prohibidas.
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 
 const ADMIN = '/usr/local/sbin/leti-admin';
 const UID = process.getuid();
@@ -22,8 +22,44 @@ function correr(cmd, args, { timeout = 60e3, env = process.env, shell = false } 
     }));
   });
 }
-const admin = async (sub, timeout = 20 * 60e3, extra = []) => {
-  const r = await correr('sudo', ['-n', ADMIN, sub, ...extra], { timeout });
+/** Como correr(), pero va pasando cada línea de la salida (para contar cómo viene una tarea larga). */
+function correrEnVivo(cmd, args, { timeout = 60e3, alLinea = () => {} } = {}) {
+  return new Promise((ok) => {
+    const hijo = spawn(cmd, args, { env: { ...process.env, LANG: 'es_AR.UTF-8' } });
+    let salida = '';
+    let errores = '';
+    let resto = '';
+    let tiempo = false;
+    const corte = setTimeout(() => { tiempo = true; hijo.kill('SIGTERM'); }, timeout);
+    const leer = (d) => {
+      const txt = String(d);
+      salida = (salida + txt).slice(-200000);
+      const lineas = (resto + txt).split('\n');
+      resto = lineas.pop();
+      for (const l of lineas) if (l.trim()) { try { alLinea(l.trim()); } catch { /* nada */ } }
+    };
+    hijo.stdout.on('data', leer);
+    hijo.stderr.on('data', (d) => { errores = (errores + String(d)).slice(-20000); leer(d); });
+    hijo.on('error', (e) => { clearTimeout(corte); ok({ codigo: 1, salida, errores: String(e.message), noExiste: e.code === 'ENOENT', tiempo }); });
+    hijo.on('close', (codigo) => { clearTimeout(corte); ok({ codigo: codigo ?? 1, salida, errores, tiempo }); });
+  });
+}
+
+/** Traduce una línea de apt a algo que se entienda ("Instalando firefox…"). */
+export function avanceApt(l, cuenta) {
+  let x;
+  if ((x = /^(?:Des|Get):(\d+)\s+\S+\s+\S+\s+\S+\s+(\S+)/.exec(l))) return `Bajando paquetes (${x[1]}): ${x[2]}…`;
+  if ((x = /^(?:Desempaquetando|Unpacking)\s+(\S+)/.exec(l))) { cuenta.n += 1; return `Instalando (${cuenta.n}${cuenta.total ? ` de ${cuenta.total}` : ''}): ${x[1].replace(/:amd64$/, '')}…`; }
+  if ((x = /^(?:Configurando|Setting up)\s+(\S+)/.exec(l))) return `Configurando: ${x[1].replace(/:amd64$/, '')}…`;
+  if ((x = /(\d+)\s+(?:actualizados|upgraded)/.exec(l))) { cuenta.total = Number(x[1]); return `Hay ${x[1]} paquetes para actualizar.`; }
+  return null;
+}
+
+const admin = async (sub, timeout = 20 * 60e3, extra = [], avisar = null) => {
+  const cuenta = { n: 0, total: 0 };
+  const r = avisar
+    ? await correrEnVivo('sudo', ['-n', ADMIN, sub, ...extra], { timeout, alLinea: (l) => { const t = avanceApt(l, cuenta); if (t) avisar(t); } })
+    : await correr('sudo', ['-n', ADMIN, sub, ...extra], { timeout });
   if (/a password is required|no tty present|not allowed|may not run sudo/i.test(r.errores) || (r.codigo !== 0 && !fs.existsSync(ADMIN))) {
     throw new Error('Falta instalar el permiso de mantenimiento (leti-admin). Ver los pasos de instalación.');
   }
@@ -155,7 +191,7 @@ async function velocidad() {
 // ---------- Ejecutar ----------
 
 /** Resuelve una acción de mantenimiento y devuelve un JSON (texto) con el resultado. */
-export async function accionPC({ accion, comando } = {}) {
+export async function accionPC({ accion, comando } = {}, avisar = null) {
   const r = (datos) => JSON.stringify({ accion, ...datos });
   switch (accion) {
     case 'estado': return r(await estado());
@@ -164,8 +200,8 @@ export async function accionPC({ accion, comando } = {}) {
     case 'velocidad': { const [w, local] = await Promise.all([wifi(), pingRouter()]); return r({ internet: await velocidad(), wifi: w, local }); }
     case 'actualizaciones': return r({ actualizaciones: await actualizaciones() });
     case 'limpiar': { const x = await admin('limpiar'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
-    case 'seguridad': { const x = await admin('seguridad'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
-    case 'actualizar': { const x = await admin('actualizar'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-2500) }); }
+    case 'seguridad': { const x = await admin('seguridad', 60 * 60e3, [], avisar); return r({ codigo: x.codigo, tiempo: x.tiempo, salida: x.salida.slice(-2500) }); }
+    case 'actualizar': { const x = await admin('actualizar', 90 * 60e3, [], avisar); return r({ codigo: x.codigo, tiempo: x.tiempo, salida: x.salida.slice(-2500) }); }
     case 'reiniciar_ollama': { const x = await admin('reiniciar-ollama'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1500) }); }
     case 'reiniciar_samba': { const x = await admin('reiniciar-samba'); return r({ codigo: x.codigo, salida: (x.salida + x.errores).slice(-1500) }); }
     case 'reiniciar_trabajador': { const x = await admin('reiniciar-trabajador'); return r({ codigo: x.codigo, salida: 'El trabajador se reinicia en unos segundos.' + (x.errores ? ` ${x.errores.slice(-500)}` : '') }); }
@@ -174,7 +210,7 @@ export async function accionPC({ accion, comando } = {}) {
     case 'instalar': {
       const paquete = String(comando || '');
       if (!/^[a-z0-9][a-z0-9+.-]{1,60}$/.test(paquete)) throw new Error('Nombre de programa inválido.');
-      const x = await admin('instalar', 15 * 60e3, [paquete]);
+      const x = await admin('instalar', 30 * 60e3, [paquete], avisar);
       return r({ paquete, codigo: x.codigo, salida: (x.salida + x.errores).slice(-2000) });
     }
     case 'comando': {

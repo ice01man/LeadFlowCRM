@@ -87,7 +87,7 @@ export function interpretar(textoOriginal = '') {
     if (acciones.length) return { tipo: 'vigilar', acciones, cadaMinutos };
   }
   if ((x = /^(?:deja|dejá|para|pará|frena|cancela|no)\s+(?:de\s+)?(?:revisar|medir|controlar|vigilar|chequear)\s+(.+)$/.exec(t))) return { tipo: 'dejar', acciones: queVigilar(x[1]), todo: /\btodo\b/.test(x[1]) };
-  if (/^(?:que\s+(?:estas|tenes)\s+(?:vigilando|revisando|controlando)|que\s+revisiones\s+(?:tenes|hay)(?:\s+programadas)?)$/.test(t)) return { tipo: 'vigilancias' };
+  if (/^(?:que\s+(?:estas|tenes|andas)\s+(?:vigilando|revisando|controlando|monitoreando|chequeando)(?:\s+(?:ahora|en\s+la\s+(?:pc|compu)))?|(?:estas|andas)\s+(?:vigilando|revisando|monitoreando|controlando)\s+algo|que\s+(?:revisiones|controles|chequeos)\s+(?:tenes|hay|estan)(?:\s+(?:programad[oa]s|activ[oa]s))?|que\s+tenes\s+programado(?:\s+en\s+la\s+(?:pc|compu))?|(?:tenes\s+)?revisiones\s+(?:programadas|activas))$/.test(t)) return { tipo: 'vigilancias' };
   if (/^(?:(?:que|cual\s+es\s+la|como\s+esta\s+la|a\s+cuanto\s+esta\s+la)\s+)?(?:temperatura|temp)\s+(?:tiene\s+|hay\s+en\s+|de\s+|del\s+)?(?:la\s+|el\s+)?(?:pc|procesador|cpu|compu)$/.test(t)
     || /^(?:esta|se\s+esta)\s+(?:calentando|caliente)\s+(?:la\s+|el\s+)?(?:pc|compu|procesador)$|^a\s+cuanto\s+esta\s+el\s+procesador$/.test(t)) return { tipo: 'accion', accion: 'estado', explicacion: 'temperatura' };
   if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
@@ -352,10 +352,22 @@ export function textoResultado(r) {
       return e.codigo === 0 ? `Listo: instalé ${e.paquete}.` : `No pude instalar ${e.paquete} (código ${e.codigo}).${e.salida ? `\n\`\`\`\n${String(e.salida).trim().slice(-1200)}\n\`\`\`` : ''}`;
     case 'comando':
       return `${e.codigo === 0 ? 'Listo' : `Terminó con error (código ${e.codigo})`}${e.tiempo ? ' — se cortó por tiempo' : ''}:\n\`\`\`\n${String(e.salida || '').trim() || '(sin salida)'}\n\`\`\``;
-    default:
-      return `${e.codigo === 0 ? `Listo: ${ACCIONES[r.accion]?.nombre || r.accion}.` : `No salió bien (código ${e.codigo}).`}${e.salida ? `\n\`\`\`\n${String(e.salida).trim().slice(-1500)}\n\`\`\`` : ''}`;
+    default: {
+      const salida = String(e.salida || '');
+      const fallo = e.codigo !== 0 || /^E: /m.test(salida) || /dependencias incumplidas|unmet dependencies/i.test(salida);
+      const roto = /fix-broken|dependencias incumplidas|unmet dependencies|dpkg was interrupted|dpkg fue interrumpido/i.test(salida);
+      const cabeza = !fallo ? `Listo: ${ACCIONES[r.accion]?.nombre || r.accion}.`
+        : `No salió bien${e.tiempo ? ' (se cortó por tiempo)' : e.codigo ? ` (código ${e.codigo})` : ''}: ${ACCIONES[r.accion]?.nombre || r.accion}.${roto ? ' Quedaron paquetes a medias; en la PC corré `sudo apt --fix-broken install -y` y después pedímelo de nuevo.' : ''}`;
+      return `${cabeza}${salida ? `\n\`\`\`\n${salida.trim().slice(-1500)}\n\`\`\`` : ''}`;
+    }
   }
 }
+
+// La PC avisa cómo viene una tarea larga: se muestra debajo de "Pensando…".
+nodo.alAvanzarTipo(nodo.TIPO_SISTEMA, async (t, texto) => {
+  const tarea = await db.plataforma.pcTareas.get(t.ref?.tareaId);
+  if (tarea?.mensajeId) await db.plataforma.letiMensajes.update(tarea.mensajeId, { avance: texto });
+});
 
 // La PC devolvió el resultado.
 nodo.alResolver(nodo.TIPO_SISTEMA, async (t, texto) => {

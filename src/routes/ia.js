@@ -33,6 +33,10 @@ trabajador.post('/escuchar', async (req, res) => {
   const n = await nodo.autenticarTrabajador(req);
   res.json(await nodo.escuchar(n, req.body?.info));
 });
+trabajador.post('/trabajos/:id/avance', async (req, res) => {
+  await nodo.autenticarTrabajador(req);
+  res.json(await nodo.avance(req.params.id, req.body || {}));
+});
 trabajador.post('/trabajos/:id', async (req, res) => {
   await nodo.autenticarTrabajador(req);
   res.json(await nodo.resultado(req.params.id, req.body || {}));
