@@ -63,6 +63,9 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     const items = diagnostico.acciones(respuesta);
     const texto = `**Diagnóstico comercial de ${d.nombre}**\n\n**Los números**\n${d.numeros}\n\n${respuesta}${items.length ? '\n\nElegí qué hacer con cada acción:' : ''}`;
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', avance: '', texto, segundos, fuentes, propuestas: items.length ? { organizacionId: d.organizacionId, nombre: d.nombre, items } : null });
+  } else if (fingeAccion(respuesta)) {
+    // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
   } else await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
@@ -393,6 +396,11 @@ nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
   await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }] });
 });
 nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
+
+/** ¿La respuesta del modelo dice que hizo una acción de agenda? (las de verdad las hace el código, no el chat) */
+export function fingeAccion(texto) {
+  return /^\s*(?:\*\*)?(?:agendad[oa]s?\s*:|listo[,:!.]?\s+(?:ya\s+)?(?:lo\s+|la\s+|te\s+lo\s+)?(?:agend|anot|program|configur|marqu|mov|cancel|borr)|marqu[eé]\s+como\s+hecha|pas[eé]\s+"[^"]+"\s+para|saqu[eé]\s+"[^"]+"\s+de\s+la\s+agenda|ya\s+(?:lo\s+|la\s+)?(?:agend|anot)[eé])/i.test(String(texto || ''));
+}
 
 /** Lo que Leti sabe de su propio estudio (para que no lo invente si se lo preguntan con otras palabras). */
 function textoSobreEstudio(e) {

@@ -138,7 +138,9 @@ export function interpretar(textoOriginal = '') {
   }
   if ((x = /^(?:marca(?:la|lo)?|pone(?:la|lo)?)\s+(?:como\s+)?(?:hecha|hecho|terminada|terminado|lista|listo|completa(?:da|do)?)\s+(?:la\s+|el\s+)?(.+)$/.exec(t))
     || (x = /^(?:marca(?:la|lo)?|pone(?:la|lo)?)\s+(?:la\s+|el\s+)?(.+?)\s+como\s+(?:hecha|hecho|terminada|terminado|lista|listo|completa(?:da|do)?)$/.exec(t))
-    || (x = /^(?:ya\s+)?(?:hice|termine|complete|resolvi)\s+(?:la\s+|el\s+|lo\s+de\s+)?(.+)$/.exec(t))
+    || (x = /^(?:ya\s+)?(?:hice|termine|complete|resolvi|finalice|cumpli)\s+(?:la\s+|el\s+|lo\s+de\s+)?(.+)$/.exec(t))
+    || (!/\b(?:musica|cancion|tema|reproduccion|navegador|ventana|charla|conversacion|sesion)\b/.test(t)
+      && (x = /^(?:finaliza(?:la|lo)?|termina(?:la|lo)?|completa(?:la|lo)?|cerra(?:la|lo)?|tacha(?:la|lo)?|da(?:la|lo)?\s+por\s+(?:hecha|hecho|terminada|terminado))\s+(?:la\s+|el\s+|las\s+|los\s+|lo\s+de\s+)?(?:tareas?\s+(?:de\s+|para\s+)?)?(.+)$/.exec(t)))
     || (x = /^ya\s+(?:llame|mande|envie|pague|hable\s+con|visite|cobre|presente)\s+(?:a\s+)?(?:la\s+|el\s+|los\s+|las\s+)?(.+)$/.exec(t))) return { tipo: 'hecha', que: recortar(original, x[1]) };
   if ((x = /^(?:pasa(?:la|lo)?|move(?:la|lo)?|mueve(?:la|lo)?|cambia(?:la|lo)?|reprograma(?:la|lo)?|corre(?:la|lo)?)\s+(.+)$/.exec(t))) {
     const f = leerFecha(recortar(original, x[1]));

@@ -34,7 +34,7 @@ const EXT_ADJUNTO = '.pdf,.docx,.doc,.odt,.pptx,.xlsx,.csv,.txt,.md';
 const elegirArchivo = el('input', { type: 'file', accept: EXT_ADJUNTO, class: 'oculto-visual', 'aria-hidden': 'true', tabindex: '-1' });
 elegirArchivo.style.display = 'none';
 const adjuntar = el('button', { type: 'button', class: 'secundario chico', title: 'Adjuntar un PDF, Word, Excel o texto para que Leti lo lea', 'aria-label': 'Adjuntar documento' }, '📎');
-const microfono = Reconocimiento ? el('button', { type: 'button', class: 'secundario chico leti-mic', 'aria-pressed': 'false', title: 'Dictar por voz' }, 'Dictar') : null;
+const microfono = Reconocimiento ? el('button', { type: 'button', class: 'secundario chico leti-mic', 'aria-pressed': 'false', title: 'Dictar por voz', 'aria-label': 'Dictar por voz' }, '🎤') : null;
 let escuchando = null;
 function frenarDictado() { try { escuchando?.stop(); } catch { /* ya estaba frenado */ } }
 microfono?.addEventListener('click', () => {
@@ -63,10 +63,11 @@ microfono?.addEventListener('click', () => {
     const texto = motivos[ev.error] ?? `No se pudo dictar (error: ${ev.error}).`;
     if (texto) aviso(texto, 'error');
   };
-  r.onend = () => { escuchando = null; microfono.textContent = 'Dictar'; microfono.setAttribute('aria-pressed', 'false'); microfono.classList.remove('activo'); entrada.focus(); };
+  r.onend = () => { escuchando = null; microfono.textContent = '🎤'; microfono.setAttribute('aria-label', 'Dictar por voz'); microfono.setAttribute('aria-pressed', 'false'); microfono.classList.remove('activo'); entrada.focus(); };
   try { r.start(); } catch (e) { aviso(`No se pudo iniciar el dictado: ${e.message}`, 'error'); return; }
   escuchando = r;
-  microfono.textContent = 'Frenar';
+  microfono.textContent = '⏹';
+  microfono.setAttribute('aria-label', 'Frenar el dictado');
   microfono.setAttribute('aria-pressed', 'true');
   microfono.classList.add('activo');
 });
@@ -75,7 +76,7 @@ let leerSolo = false;
 try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
 const leidos = new Set();
 
-const formulario = el('form', { class: 'leti-escribir' }, adjuntar, elegirArchivo, entrada, microfono, enviar);
+const formulario = el('form', { class: 'leti-escribir' }, entrada, el('div', { class: 'leti-botones' }, adjuntar, elegirArchivo, microfono, enviar));
 const panelConv = el('aside', { class: 'leti-lateral', id: 'leti-lateral' });
 const verConv = el('button', { type: 'button', class: 'secundario chico solo-movil', 'aria-controls': 'leti-lateral', 'aria-expanded': 'false' }, 'Conversaciones');
 

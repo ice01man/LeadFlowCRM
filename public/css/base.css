@@ -715,6 +715,15 @@ label.en-linea { margin: 0 0 0 8px; }
 .leti-escribir { display: flex; gap: 10px; align-items: flex-end; padding: 12px 14px; border-top: 1px solid var(--borde); }
 .leti-escribir textarea { flex: 1; resize: none; max-height: 200px; min-height: 42px; line-height: 1.45; }
 .leti-escribir button { margin: 0; flex: none; padding: 10px 18px; }
+.leti-botones { display: flex; gap: 8px; align-items: flex-end; flex: none; }
+.leti-escribir .leti-botones button.secundario { padding: 10px 12px; font-size: 1.1rem; line-height: 1; min-width: 44px; }
+/* Celular: el texto ocupa toda la fila y los botones van abajo (📎 y 🎤 a la izquierda, Enviar a la derecha) */
+@media (max-width: 600px) {
+  .leti-escribir { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
+  .leti-escribir textarea { width: 100%; min-height: 48px; }
+  .leti-botones { justify-content: flex-start; }
+  .leti-botones button[type="submit"] { margin-left: auto !important; }
+}
 @media (max-width: 900px) {
   .leti-pantalla { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 235px); min-height: 360px; margin-top: 10px; }
   .leti-pantalla.sin-lateral { grid-template-rows: minmax(0, 1fr); height: calc(100dvh - 190px); }
@@ -820,3 +829,8 @@ label.en-linea { margin: 0 0 0 8px; }
 @media (min-width: 760px) { .fila-alta.agenda-alta { grid-template-columns: 1fr 160px 120px auto; } }
 
 .leti-detener { margin-left: 12px; }
+
+/* Leti en el celular: el chat entra entero en la pantalla (va al final para ganarle a las reglas de 900px) */
+@media (max-width: 600px) {
+  .leti-pantalla.sin-lateral { height: calc(100dvh - 232px); min-height: 320px; margin-top: 8px; }
+}
