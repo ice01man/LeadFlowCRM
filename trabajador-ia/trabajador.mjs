@@ -16,10 +16,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
+import { crearEstudio } from './estudio.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -97,7 +98,79 @@ async function guardarDocumento({ nombre = '', contenido = '', materia = '' } = 
 // Catálogos de las empresas para WhatsApp: una carpeta por empresa (los archivos los suben desde LeadFlow).
 const CATALOGO_DIR = process.env.CATALOGO_DIR || path.join(carpeta, 'catalogos');
 const catalogo = crearBiblioteca({ carpeta: CATALOGO_DIR, archivoDb: process.env.CATALOGO_DB || path.join(carpeta, 'catalogos.db'), log: (m) => log(m.replace(/^Biblioteca/, 'Catálogo')) });
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen() });
+// ---------- Estudio: Leti recorre la biblioteca en los ratos libres y toma apuntes ----------
+// Límites para que la PC no colapse (se pueden cambiar en trabajador.env):
+const ESTUDIO = {
+  activo: !/^(no|0|false)$/i.test(process.env.ESTUDIO || 'si'),
+  cpu: Math.min(90, Math.max(10, Number(process.env.ESTUDIO_CPU) || 50)),              // % de uso promedio: estudia y descansa
+  ramMinMB: Number(process.env.ESTUDIO_RAM_MIN_MB) || 2500,                             // memoria libre mínima para estudiar
+  cargaMax: Number(process.env.ESTUDIO_CARGA_MAX) || 0.7,                               // carga por núcleo máxima (si hay otra cosa pesada, espera)
+  discoMin: Number(process.env.ESTUDIO_DISCO_MIN) || 10,                                // % libre mínimo del SSD
+  esperaTrasChat: (Number(process.env.ESTUDIO_ESPERA_CHAT_MIN) || 3) * 60e3,           // después de hablar con Leti, espera un rato antes de seguir
+};
+async function pensar({ sistema, texto, maxTokens = 400, signal }) {
+  const r = await fetch(`${CONF.ollama}/api/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: CONF.modelo, stream: false, keep_alive: -1,
+      messages: [{ role: 'system', content: sistema }, { role: 'user', content: texto }],
+      options: { temperature: 0.2, num_predict: maxTokens, num_ctx: 4096 },
+    }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10 * 60e3)]) : AbortSignal.timeout(10 * 60e3),
+  });
+  if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
+  const j = await r.json();
+  return String(j.message?.content || '');
+}
+const estudio = crearEstudio({ archivoDb: BIBLIOTECA_DB, pensar, log, estadoArchivo: path.join(carpeta, 'estudio.estado') });
+let estudiando = null;           // AbortController del paso en curso
+let proximoEstudio = 0;          // cuándo puede volver a estudiar (descanso para respetar el % de CPU)
+let ultimoUsoIA = 0;             // última vez que se usó el modelo para el chat
+const iaEnCurso = new Set();
+
+/** ¿Por qué no estudia ahora? (vacío = puede) */
+function motivoParaNoEstudiar(ahora = Date.now()) {
+  if (!ESTUDIO.activo) return 'desactivado en trabajador.env';
+  if (estudio.pausado()) return 'en pausa';
+  if (iaEnCurso.size) return 'atendiendo el chat';
+  if (ahora - ultimoUsoIA < ESTUDIO.esperaTrasChat) return 'esperando después de una charla';
+  if (ahora < proximoEstudio) return 'descansando (límite de CPU)';
+  const r = recursos();
+  if (r.nucleos && r.carga / r.nucleos > ESTUDIO.cargaMax) return 'la PC está ocupada con otra cosa';
+  if (r.memDisponibleMB < ESTUDIO.ramMinMB) return 'poca memoria libre';
+  try {
+    const st = fs.statfsSync(BIBLIOTECA_SSD);
+    if ((100 * st.bavail) / st.blocks < ESTUDIO.discoMin) return 'poco espacio en el SSD';
+  } catch { /* sin datos del disco */ }
+  return '';
+}
+
+async function estudiarSiSePuede() {
+  if (estudiando) return;
+  const motivo = motivoParaNoEstudiar();
+  estudio.motivo(motivo);
+  if (motivo) return;
+  estudiando = new AbortController();
+  const inicio = Date.now();
+  try {
+    const hubo = await estudio.paso({ signal: estudiando.signal });
+    const duro = Date.now() - inicio;
+    // Descanso proporcional: con 50 % estudia un minuto y descansa otro.
+    proximoEstudio = Date.now() + (hubo ? duro * (100 / ESTUDIO.cpu - 1) : 10 * 60e3);
+  } catch (e) {
+    if (!estudiando.signal.aborted) { log(`Estudio: ${e.message}`); proximoEstudio = Date.now() + 5 * 60e3; }
+  } finally {
+    estudiando = null;
+  }
+}
+/** Llegó algo para el modelo: el estudio se corta en el acto (lo que estaba leyendo lo retoma después). */
+function frenarEstudio() {
+  ultimoUsoIA = Date.now();
+  if (estudiando) estudiando.abort();
+}
+
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen() });
 
 async function ollamaDisponible() {
   try {
@@ -155,10 +228,17 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
       }
       if (!encontrados.length && modoBiblio !== 'no') encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio);
     } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
+    // Sus apuntes de estudio (resúmenes y conceptos que escribió al leer la biblioteca)
+    const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 });
+    if (apuntes.length) {
+      instrucciones += `\n\nTus apuntes de estudio (los escribiste vos al leer estos documentos; usalos para entender el tema y citá el documento así: [archivo]):\n${
+        apuntes.map((a) => `- ${a.archivo} (${a.materia}): ${a.texto}`).join('\n')}`;
+      for (const a of apuntes) if (!fuentes.some((f) => f.archivo === a.archivo)) fuentes.push({ archivo: a.archivo, materia: a.materia, pagina: a.pagina });
+    }
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
-      fuentes = encontrados.map((f) => ({ archivo: f.archivo, materia: f.materia, pagina: f.pagina }));
+      fuentes = [...encontrados.map((f) => ({ archivo: f.archivo, materia: f.materia, pagina: f.pagina })), ...fuentes.filter((f) => !encontrados.some((e) => e.archivo === f.archivo))];
       // Lugar para los fragmentos: se acorta el historial si hace falta.
       let total = historial.reduce((n, m) => n + String(m.content || '').length, 0);
       while (historial.length > 1 && total > 6000) total -= String(historial.shift().content || '').length;
@@ -322,8 +402,12 @@ function aCarril(t) {
   // Desde que llega (aunque espere su turno) le avisa cada minuto a LeadFlow que lo tiene; si no, a los 5 min lo daría por perdido.
   const latido = setInterval(() => { leadflow(`/trabajos/${t.id}/avance`, avances.get(t.id) ? { texto: avances.get(t.id) } : {}).catch(() => null); }, 60e3);
   const nombre = carrilDe(t);
+  if (nombre === 'ia') { iaEnCurso.add(t.id); frenarEstudio(); }
   const previo = carriles.get(nombre) || Promise.resolve();
-  const siguiente = previo.then(() => resolver(t)).catch(() => {}).finally(() => { clearInterval(latido); enCurso.delete(t.id); avances.delete(t.id); });
+  const siguiente = previo.then(() => resolver(t)).catch(() => {}).finally(() => {
+    clearInterval(latido); enCurso.delete(t.id); avances.delete(t.id);
+    if (iaEnCurso.delete(t.id)) ultimoUsoIA = Date.now();
+  });
   carriles.set(nombre, siguiente);
 }
 const esperarCarriles = () => Promise.all([...carriles.values()]);
@@ -347,7 +431,11 @@ async function resolver(t) {
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
     else if (t.tipo === 'whatsapp_responder') texto = await responderWhatsapp(t.entrada || {});
-    else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {}, avisar);
+    else if (t.tipo === 'pc_sistema' && t.entrada?.accion === 'estudio') {
+      const pausado = estudio.pausar(t.entrada.comando === 'pausar');
+      if (pausado && estudiando) estudiando.abort();
+      texto = JSON.stringify({ accion: 'estudio', pausado, ...estudio.resumen() });
+    } else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {}, avisar);
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
@@ -446,6 +534,11 @@ const revisarBiblioteca = () => {
 };
 setTimeout(revisarBiblioteca, 15e3);
 setInterval(revisarBiblioteca, 10 * 60e3);
+// El estudio se fija cada 30 s si puede leer un poco más (respetando los límites de arriba).
+if (ESTUDIO.activo) {
+  log(`Estudio: activo, hasta ${ESTUDIO.cpu} % de CPU, con al menos ${ESTUDIO.ramMinMB} MB libres y ${ESTUDIO.discoMin} % de SSD libre.`);
+  setInterval(() => { estudiarSiSePuede().catch(() => {}); }, 30e3);
+}
 for (;;) {
   if (enHorario()) {
     try { await ciclo(); } catch (e) { log(`Error: ${e.message}`); }

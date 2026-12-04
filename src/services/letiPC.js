@@ -26,6 +26,7 @@ export const ACCIONES = {
   reiniciar_pc: { nivel: 'preguntar', nombre: 'Reiniciar la PC' },
   comando: { nivel: 'preguntar', nombre: 'Ejecutar un comando' },
   instalar: { nivel: 'sola', nombre: 'Instalar un programa de la lista permitida' },
+  estudio: { nivel: 'sola', nombre: 'Pausar o seguir el estudio de la biblioteca' },
 };
 
 // Misma lista que en la PC (se revisa en los dos lados).
@@ -91,6 +92,11 @@ export function interpretar(textoOriginal = '') {
   if (/^(?:(?:que|cual\s+es\s+la|como\s+esta\s+la|a\s+cuanto\s+esta\s+la)\s+)?(?:temperatura|temp)\s+(?:tiene\s+|hay\s+en\s+|de\s+|del\s+)?(?:la\s+|el\s+)?(?:pc|procesador|cpu|compu)$/.test(t)
     || /^(?:esta|se\s+esta)\s+(?:calentando|caliente)\s+(?:la\s+|el\s+)?(?:pc|compu|procesador)$|^a\s+cuanto\s+esta\s+el\s+procesador$/.test(t)) return { tipo: 'accion', accion: 'estado', explicacion: 'temperatura' };
   if (/^(?:(?:que|cuales)\s+(?:cursos|materias|documentos|apuntes|libros|archivos|pdfs?)\s+(?:tenes|hay|tengo)(?:\s+(?:en\s+(?:la\s+)?biblioteca|cargad[oa]s|guardad[oa]s|en\s+la\s+(?:pc|compu)))?|que\s+(?:tenes|hay)\s+en\s+(?:la\s+)?biblioteca|mostrame\s+(?:la\s+)?biblioteca|(?:como\s+esta\s+)?(?:la\s+)?biblioteca)$/.test(t)) return { tipo: 'biblioteca' };
+  // Estudio de la biblioteca
+  if (/^(?:(?:pausa|frena|para|deja|detene|suspende)(?:\s+(?:el|tu))?\s+(?:estudio|aprendizaje)|deja\s+de\s+(?:estudiar|aprender|leer\s+la\s+biblioteca))$/.test(t)) return { tipo: 'accion', accion: 'estudio', comando: 'pausar' };
+  if (/^(?:segui|retoma|volve\s+a|continua)(?:\s+(?:con\s+)?(?:el|tu))?\s+(?:estudi(?:o|ar|ando)|aprend(?:izaje|er|iendo))$/.test(t)) return { tipo: 'accion', accion: 'estudio', comando: 'seguir' };
+  if (/^que\s+(?:estudiaste|aprendiste|leiste)\s+hoy$/.test(t)) return { tipo: 'estudio', hoy: true };
+  if (/^(?:cuanto\s+(?:aprendiste|estudiaste|llevas\s+(?:estudiado|aprendido)|te\s+falta(?:\s+(?:estudiar|aprender|por\s+estudiar))?)|que\s+(?:%|porcentaje|por\s*ciento)\s+(?:de\s+(?:aprendizaje|estudio)\s+)?(?:hiciste|llevas|tenes|aprendiste|estudiaste)|(?:que\s+)?(?:%|porcentaje|por\s*ciento)\s+de\s+(?:aprendizaje|estudio)(?:\s+(?:hiciste|llevas|tenes))?|como\s+va(?:s)?\s+(?:el|tu|con\s+el)?\s*(?:estudio|aprendizaje)|(?:estado|avance)\s+del?\s+(?:estudio|aprendizaje))(?:\s+de\s+la\s+biblioteca)?$/.test(t)) return { tipo: 'estudio' };
   if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
   // Comando literal: "ejecutá: du -sh ~/Descargas"
   if ((x = /^(?:ejecuta|ejecutar|corre|correr|tira)(?:\s+en\s+la\s+(?:pc|compu))?\s*:\s*([\s\S]+)$/i.exec(original.normalize('NFD').replace(/[̀-ͯ]/g, '')))) {
@@ -166,11 +172,12 @@ export async function atender(usuario, c, mensajeLetiId, pedido) {
   }
   if (pedido.tipo === 'historial') return { estado: 'listo', texto: await historialVelocidad(usuario) };
   if (pedido.tipo === 'biblioteca') return { estado: 'listo', texto: await textoBiblioteca() };
+  if (pedido.tipo === 'estudio') return { estado: 'listo', texto: await textoEstudio(pedido.hoy) };
   if (pedido.tipo === 'pendientes') return { estado: 'listo', texto: await textoPendientes(usuario) };
   if (pedido.tipo === 'registro') return { estado: 'listo', texto: await textoRegistro(usuario) };
   if (pedido.tipo === 'proponer') return proponer(usuario, c, mensajeLetiId, pedido.pedido, pedido.conContexto);
   const accion = pedido.tipo === 'comando' ? 'comando' : pedido.accion;
-  const comando = pedido.tipo === 'comando' ? String(pedido.comando || '').trim() : accion === 'instalar' ? String(pedido.paquete || '') : '';
+  const comando = pedido.tipo === 'comando' ? String(pedido.comando || '').trim() : accion === 'instalar' ? String(pedido.paquete || '') : accion === 'estudio' ? (pedido.comando === 'pausar' ? 'pausar' : 'seguir') : '';
   if (accion === 'comando') {
     const problema = revisarComando(comando);
     if (problema) return { texto: problema, estado: 'listo' };
@@ -349,6 +356,9 @@ export function textoResultado(r) {
       if (e.comparacion) lineas.push(e.comparacion);
       return lineas.join('\n');
     }
+    case 'estudio':
+      return e.pausado ? 'Listo, dejo de estudiar. Cuando quieras, decime "seguí estudiando".'
+        : `Listo, sigo estudiando la biblioteca (voy por el ${e.porcentaje || 0} %). Estudio cuando la PC está libre y freno si me hablás.`;
     case 'instalar':
       if (e.codigo === 3) return `${e.paquete || 'Ese programa'} no está en la lista de programas que puedo instalar. Si querés permitirlo, en la PC corré:\n\`\`\`\necho ${e.paquete || 'NOMBRE'} | sudo tee -a /etc/leti-admin/paquetes-permitidos\n\`\`\`\ny pedímelo de nuevo.`;
       return e.codigo === 0 ? `Listo: instalé ${e.paquete}.` : `No pude instalar ${e.paquete} (código ${e.codigo}).${e.salida ? `\n\`\`\`\n${String(e.salida).trim().slice(-1200)}\n\`\`\`` : ''}`;
@@ -560,5 +570,24 @@ async function textoBiblioteca() {
   if (b.indexando) l.push('\n(Estoy leyendo archivos nuevos en este momento.)');
   if (b.conError) l.push(`\n${b.conError} no los pude leer (por ejemplo, PDF escaneados).`);
   l.push('\nLos de la carpeta compartida están en el HDD; los que me adjuntás acá los guardo en el SSD, en "Del chat".');
+  return l.join('\n');
+}
+
+/** "¿Cuánto aprendiste?" / "¿Qué estudiaste hoy?": lo que la PC informa en cada consulta. */
+async function textoEstudio(soloHoy = false) {
+  const n = (await db.plataforma.nodosIA.list({}, { limit: 1 }))[0];
+  const e = n?.info?.estudio;
+  if (!e) return 'Todavía no sé cómo va el estudio: la PC no me lo informó (necesita el trabajador 1.11.0 o más nuevo).';
+  if (soloHoy) {
+    if (!e.hoy?.length) return `Hoy no terminé ningún documento todavía. En total voy por el ${e.porcentaje} % de la biblioteca${e.estudiando ? `; ahora estoy leyendo ${e.estudiando.archivo}` : ''}.`;
+    return `Hoy terminé de estudiar:\n${e.hoy.map((x) => `- ${x.archivo} (${x.materia})`).join('\n')}\n\nPreguntame lo que quieras de esos temas.`;
+  }
+  if (!e.documentos) return 'La biblioteca está vacía: no tengo nada para estudiar. Adjuntame documentos con el 📎 o copialos en la carpeta Biblioteca.';
+  const l = [`Estudié el **${e.porcentaje} %** de la biblioteca: terminé ${e.terminados} de ${e.documentos} documento${e.documentos === 1 ? '' : 's'}.`];
+  if (e.pausado) l.push('El estudio está en pausa. Decime "seguí estudiando" para retomarlo.');
+  else if (e.estudiando) l.push(`Ahora estoy leyendo ${e.estudiando.archivo} (${e.estudiando.materia}).`);
+  else if (e.porcentaje >= 100) l.push('Ya estudié todo: podés sumar más documentos cuando quieras.');
+  else if (e.motivo) l.push(`En este momento no estoy estudiando: ${e.motivo}.`);
+  if (e.porcentaje < 100 && !e.pausado) l.push('Estudio cuando la PC está libre, sin pasar los límites de CPU y memoria, y freno cuando me hablás.');
   return l.join('\n');
 }

@@ -189,6 +189,20 @@ const limpiarInfo = (info = {}) => ({
       nucleos: numero(info.recursos.nucleos, 1024),
     },
   } : {}),
+  // Cómo va el estudio de la biblioteca (sin contenido: porcentaje y nombres de archivos).
+  ...(info.estudio && typeof info.estudio === 'object' ? {
+    estudio: {
+      pausado: info.estudio.pausado === true,
+      porcentaje: Math.min(100, numero(info.estudio.porcentaje, 100) || 0),
+      documentos: numero(info.estudio.documentos, 1e6),
+      terminados: numero(info.estudio.terminados, 1e6),
+      estudiando: info.estudio.estudiando && typeof info.estudio.estudiando === 'object'
+        ? { archivo: String(info.estudio.estudiando.archivo || '').slice(0, 120), materia: String(info.estudio.estudiando.materia || '').slice(0, 80) } : null,
+      hoy: (Array.isArray(info.estudio.hoy) ? info.estudio.hoy : []).slice(0, 20)
+        .map((x) => ({ archivo: String(x?.archivo || '').slice(0, 120), materia: String(x?.materia || '').slice(0, 80) })).filter((x) => x.archivo),
+      motivo: String(info.estudio.motivo || '').slice(0, 80),
+    },
+  } : {}),
   // Resumen de la biblioteca de Leti en la PC (sin contenido: solo nombres de materias y cantidades).
   ...(info.biblioteca && typeof info.biblioteca === 'object' ? {
     biblioteca: {

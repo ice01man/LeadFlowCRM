@@ -36,6 +36,7 @@ export function crearBiblioteca({ carpeta, carpetas: varias, archivoDb, log = ()
     db = new DatabaseSync(archivoDb);
     db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS documentos (
         id INTEGER PRIMARY KEY, ruta TEXT UNIQUE NOT NULL, materia TEXT NOT NULL, archivo TEXT NOT NULL,
         tam INTEGER NOT NULL, mtime REAL NOT NULL, paginas INTEGER DEFAULT 0, fragmentos INTEGER DEFAULT 0,
