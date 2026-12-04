@@ -1,11 +1,11 @@
-// Plataforma → Leti: biblioteca (qué usa para responder y cuánto estudió), personalidad y voz.
+// Ajustes de Leti (dentro de Plataforma → Agente IA): qué parte de la biblioteca usa, personalidad y voz.
 import { el, poner, vaciar, aviso, conBoton } from './ui.js';
 import { api } from './api.js';
 import { puedeHablar, vocesEspanol, vozEspanol, vozGuardada, elegirVoz, leer } from './letiVoz.js';
 
 export async function panelLeti(contenedor) {
   const estado = await api('GET', '/plataforma/leti').catch(() => null);
-  if (!estado) { poner(vaciar(contenedor), el('h2', {}, 'Leti'), el('p', { class: 'suave' }, 'No se pudo cargar la configuración de Leti.')); return; }
+  if (!estado) { poner(vaciar(contenedor), el('h3', {}, 'Leti'), el('p', { class: 'suave' }, 'No se pudo cargar la configuración de Leti.')); return; }
 
   // ---------- Biblioteca ----------
   let uso = 'auto';
@@ -21,16 +21,6 @@ export async function panelLeti(contenedor) {
     try { localStorage.setItem('leti-biblioteca', selector.value); } catch { /* sin almacenamiento */ }
     aviso('Listo: Leti va a usar esa opción en este dispositivo.');
   });
-  const textoBiblio = !b ? 'La PC todavía no informó su biblioteca.'
-    : !b.documentos ? 'Vacía: copiá documentos a la carpeta Biblioteca de la PC (una subcarpeta por materia) o adjuntalos en el chat con el 📎.'
-      : `${b.documentos} documento${b.documentos === 1 ? '' : 's'} en ${materias.length} materia${materias.length === 1 ? '' : 's'}${b.indexando ? ' · leyendo archivos nuevos…' : ''}${b.conError ? ` · ${b.conError} sin texto (por ejemplo, PDF escaneados)` : ''}.`;
-  const e = estado.estudio;
-  const textoEstudio = !e ? 'El estudio necesita el trabajador 1.11.0 o más nuevo.'
-    : e.pausado ? `Estudio en pausa (${e.porcentaje} % estudiado). Decile a Leti "seguí estudiando".`
-      : `Estudió el ${e.porcentaje} % de la biblioteca (${e.terminados} de ${e.documentos} documentos)${e.estudiando ? ` · ahora lee ${e.estudiando.archivo}` : e.motivo ? ` · ahora no estudia: ${e.motivo}` : ''}.`;
-  const barra = el('progress', { max: '100', value: String(e?.porcentaje || 0), 'aria-label': 'Porcentaje de la biblioteca estudiado' });
-  barra.style.width = '100%';
-
   // ---------- Personalidad ----------
   const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
   indicaciones.value = estado.instrucciones || '';
@@ -63,20 +53,12 @@ export async function panelLeti(contenedor) {
   }
 
   poner(vaciar(contenedor),
-    el('h2', {}, 'Leti'),
-    el('p', { class: 'sub' }, 'Su biblioteca, su personalidad y su voz. El chat está en el menú Leti.'),
-    el('h3', {}, 'Biblioteca'),
-    el('p', { class: 'suave chico-texto' }, textoBiblio),
+    el('h3', {}, 'Leti'),
     el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en (en este dispositivo)'), selector,
-    el('h3', {}, 'Estudio'),
-    barra,
-    el('p', { class: 'suave chico-texto' }, textoEstudio),
-    el('h3', {}, 'Personalidad'),
-    el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
+    el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
-    puedeHablar ? el('h3', {}, 'Voz en este dispositivo') : null,
-    puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta') : null,
-    puedeHablar ? el('label', { for: 'leti-voz' }, 'Voz de Leti') : null,
+    puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta en este dispositivo') : null,
+    puedeHablar ? el('label', { for: 'leti-voz' }, 'Voz de Leti en este dispositivo') : null,
     puedeHablar ? selectorVoz : null,
     el('p', { class: 'suave chico-texto' }, 'El dictado y la voz los hace el navegador. En Chrome, el dictado pasa por los servidores de Google para convertir la voz en texto.'));
 }

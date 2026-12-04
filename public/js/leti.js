@@ -295,7 +295,7 @@ nuevaCharla.addEventListener('click', () => abrir(null));
 poner(app,
   el('div', { class: 'encabezado' },
     el('div', {}, el('h1', {}, 'Leti'), el('p', { class: 'sub' }, chip)),
-    el('div', { class: 'acciones' }, nuevaCharla, el('a', { href: '/plataforma#leti', class: 'boton secundario chico', title: 'Biblioteca, personalidad y voz de Leti' }, 'Ajustes'))),
+    el('div', { class: 'acciones' }, nuevaCharla, el('a', { href: '/plataforma#ia', class: 'boton secundario chico', title: 'Biblioteca, aprendizaje, personalidad y voz de Leti' }, 'Ajustes'))),
   el('div', { class: 'leti-pantalla sin-lateral' }, el('section', { class: 'leti-chat' }, hilo, formulario)));
 
 dibujarEstado();

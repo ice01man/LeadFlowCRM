@@ -95,7 +95,8 @@ export function interpretar(textoOriginal = '') {
   // Estudio de la biblioteca
   if (/^(?:(?:pausa|frena|para|deja|detene|suspende)(?:\s+(?:el|tu))?\s+(?:estudio|aprendizaje)|deja\s+de\s+(?:estudiar|aprender|leer\s+la\s+biblioteca))$/.test(t)) return { tipo: 'accion', accion: 'estudio', comando: 'pausar' };
   if (/^(?:segui|retoma|volve\s+a|continua)(?:\s+(?:con\s+)?(?:el|tu))?\s+(?:estudi(?:o|ar|ando)|aprend(?:izaje|er|iendo))$/.test(t)) return { tipo: 'accion', accion: 'estudio', comando: 'seguir' };
-  if (/^que\s+(?:estudiaste|aprendiste|leiste)\s+hoy$/.test(t)) return { tipo: 'estudio', hoy: true };
+  if (/^(?:(?:que|cuando|cuanto|como)\s+)?(?:estudiaste|aprendiste|leiste)(?:\s+algo)?\s+hoy$|^(?:estudiaste|aprendiste)(?:\s+algo)?$|^(?:que|cuales)\s+(?:documentos|archivos|pdfs?)\s+(?:estudiaste|leiste|terminaste)(?:\s+hoy)?$/.test(t)) return { tipo: 'estudio', hoy: true };
+  if (/^(?:cuando|a\s+que\s+hora)\s+(?:estudias|vas\s+a\s+estudiar|estudiaste)$|^(?:estas|seguis)\s+estudiando(?:\s+(?:ahora|algo))?$|^que\s+estas\s+(?:estudiando|leyendo)(?:\s+ahora)?$/.test(t)) return { tipo: 'estudio' };
   if (/^(?:cuanto\s+(?:aprendiste|estudiaste|llevas\s+(?:estudiado|aprendido)|te\s+falta(?:\s+(?:estudiar|aprender|por\s+estudiar))?)|que\s+(?:%|porcentaje|por\s*ciento)\s+(?:de\s+(?:aprendizaje|estudio)\s+)?(?:hiciste|llevas|tenes|aprendiste|estudiaste)|(?:que\s+)?(?:%|porcentaje|por\s*ciento)\s+de\s+(?:aprendizaje|estudio)(?:\s+(?:hiciste|llevas|tenes))?|como\s+va(?:s)?\s+(?:el|tu|con\s+el)?\s*(?:estudio|aprendizaje)|(?:estado|avance)\s+del?\s+(?:estudio|aprendizaje))(?:\s+de\s+la\s+biblioteca)?$/.test(t)) return { tipo: 'estudio' };
   if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
   // Comando literal: "ejecutá: du -sh ~/Descargas"

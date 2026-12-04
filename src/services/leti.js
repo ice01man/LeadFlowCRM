@@ -309,7 +309,7 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,
     entrada: {
-      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow + charlas,
+      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow + charlas + textoSobreEstudio(n.info?.estudio),
       mensajes: historial(mensajes),
       maxTokens: MAX_TOKENS_RESPUESTA,
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
@@ -393,6 +393,13 @@ nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
   await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }] });
 });
 nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
+
+/** Lo que Leti sabe de su propio estudio (para que no lo invente si se lo preguntan con otras palabras). */
+function textoSobreEstudio(e) {
+  if (!e || !e.documentos) return '';
+  const hoy = e.hoy?.length ? `Hoy terminaste de estudiar: ${e.hoy.map((x) => x.archivo).join(', ')}.` : 'Hoy todavía no terminaste ningún documento.';
+  return `\n\nTu estudio de la biblioteca (datos reales del sistema; si te preguntan por esto, respondé con estos datos y nada más): llevás el ${e.porcentaje} % (${e.terminados} de ${e.documentos} documentos). ${hoy}${e.pausado ? ' El estudio está en pausa.' : e.estudiando ? ` Ahora estás leyendo ${e.estudiando.archivo}.` : ''} Estudiás sola cuando la PC está libre.`;
+}
 
 // ---------- Diagnóstico comercial ----------
 

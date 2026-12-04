@@ -3,7 +3,6 @@ import { el, irA, poner, vaciar, sesion, barra, aviso, conBoton, parametro } fro
 import { api } from './api.js';
 import { editorConfig, seccion } from './editorConfig.js';
 import { panelIA } from './agenteIA.js';
-import { panelLeti } from './letiAjustes.js';
 
 const s = await sesion();
 if (!s.esSuperadmin) await irA('/inicio');
@@ -18,12 +17,11 @@ const listaVerticales = el('div');
 const altaPlantilla = el('div');
 const zonaEditor = el('div', { id: 'editor-plantilla' });
 const zonaIA = el('section', { class: 'seccion', id: 'ia' });
-const zonaLeti = el('section', { class: 'seccion', id: 'leti' });
 const selectVertical = el('select', { id: 'org-vertical', name: 'verticalCodigo', required: true });
 
 poner(app, 
   el('h1', {}, 'Plataforma'),
-  el('p', { class: 'sub' }, 'Clientes del SaaS, plantillas de rubro, el Agente IA y los ajustes de Leti.'),
+  el('p', { class: 'sub' }, 'Clientes del SaaS, plantillas de rubro y el Agente IA (tu PC y Leti).'),
   seccionAlta(),
   el('section', { class: 'seccion' }, el('h2', {}, 'Organizaciones'), el('p', { class: 'sub' }, 'Suspender una organización corta el acceso de todos sus usuarios al instante.'), listaOrgs),
   el('section', { class: 'seccion', id: 'verticales' }, el('h2', {}, 'Plantillas de vertical'),
@@ -31,10 +29,8 @@ poner(app,
     altaPlantilla, listaVerticales),
   zonaEditor,
   zonaIA,
-  zonaLeti,
 );
-panelIA(zonaIA).then(() => { if (location.hash === '#ia') zonaIA.scrollIntoView(); });
-panelLeti(zonaLeti).then(() => { if (location.hash === '#leti') zonaLeti.scrollIntoView(); });
+panelIA(zonaIA).then(() => { if (['#ia', '#leti'].includes(location.hash)) zonaIA.scrollIntoView(); });
 
 let verticales = [];
 let diagnostico = parametro('diagnostico') ? await api('GET', `/plataforma/diagnosticos/${parametro('diagnostico')}`).catch(() => null) : null;

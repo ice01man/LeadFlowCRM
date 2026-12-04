@@ -1,6 +1,7 @@
 // Semáforo y panel de la PC de IA (el "Agente IA" que trabaja desde la PC del consultor).
 import { el, poner, vaciar, aviso, conBoton, fechaHora } from './ui.js';
 import { api } from './api.js';
+import { panelLeti } from './letiAjustes.js';
 
 const COLOR = { conectado: 'verde', demorado: 'amarillo', sin_conexion: 'rojo', fuera_de_horario: '', sin_configurar: '' };
 
@@ -21,6 +22,25 @@ export function textoEstado(r) {
     case 'fuera_de_horario': return `Agente IA fuera de horario (${r.horaInicio} a ${r.horaFin} h)${r.minutos !== null ? ` · última consulta ${hace(r.minutos)}` : ''}`;
     default: return 'Agente IA sin configurar';
   }
+}
+
+/** "145 documentos en 2 materias · 8 sin texto". */
+function textoBiblioteca(b) {
+  if (!b) return '—';
+  if (!b.documentos) return 'Vacía';
+  return `${b.documentos} documento${b.documentos === 1 ? '' : 's'} en ${b.materias?.length || 0} materia${b.materias?.length === 1 ? '' : 's'}${b.indexando ? ' · leyendo archivos nuevos' : ''}${b.conError ? ` · ${b.conError} sin texto (escaneados)` : ''}`;
+}
+/** Cuánto estudió Leti de la biblioteca, con barra. */
+function aprendizaje(e) {
+  if (!e) return 'Necesita el trabajador 1.11.0 o más nuevo';
+  if (!e.documentos) return 'Nada para estudiar todavía';
+  const barra = el('progress', { max: '100', value: String(e.porcentaje || 0), 'aria-label': 'Porcentaje de la biblioteca estudiado' });
+  barra.style.width = '160px';
+  barra.style.verticalAlign = 'middle';
+  barra.style.marginRight = '8px';
+  const detalle = e.pausado ? 'en pausa (decile a Leti "seguí estudiando")'
+    : e.estudiando ? `estudiando ${e.estudiando.archivo}` : e.porcentaje >= 100 ? 'estudió todo' : e.motivo ? `ahora no: ${e.motivo}` : '';
+  return el('span', {}, barra, `${e.porcentaje} % · ${e.terminados} de ${e.documentos} documentos${detalle ? ` · ${detalle}` : ''}`);
 }
 
 /** Chip con el semáforo. Lleva al panel de Plataforma. */
@@ -56,6 +76,9 @@ export function panelIA(contenedor) {
         el('div', { class: 'par' }, campo, copiar)));
       campo.select();
       await dibujarDatos();
+    // El semáforo, los recursos y el aprendizaje se actualizan solos mientras la página está abierta
+    clearInterval(contenedor._refresco);
+    contenedor._refresco = setInterval(() => { if (document.contains(datos)) dibujarDatos().catch(() => {}); }, 30e3);
     }));
 
     const activo = el('input', { type: 'checkbox', id: 'ia-activo' });
@@ -70,6 +93,7 @@ export function panelIA(contenedor) {
     }));
 
     const datos = el('div');
+    const ajustesLeti = el('div', { id: 'leti' });
     async function dibujarDatos() {
       const x = await api('GET', '/plataforma/ia');
       poner(vaciar(datos),
@@ -83,7 +107,9 @@ export function panelIA(contenedor) {
           el('dt', {}, 'Trabajador'), el('dd', {}, x.info?.version ? `Versión ${x.info.version}${x.info.maquina ? ` en ${x.info.maquina}` : ''}` : '—'),
           el('dt', {}, 'Recursos'), el('dd', {}, textoRecursos(x.info?.recursos)),
           el('dt', {}, 'Leti'), el('dd', {}, x.leti?.estado === 'disponible' ? el('a', { href: '/leti' }, 'Disponible (escuchando todo el día)') : (x.leti?.texto || '—')),
-          el('dt', {}, 'Trabajos'), el('dd', {}, `${x.cola.pendientes} esperando · ${x.cola.tomados} en proceso · ${x.cola.hechos24} hechos y ${x.cola.errores24} con error en 24 h`)));
+          el('dt', {}, 'Trabajos'), el('dd', {}, `${x.cola.pendientes} esperando · ${x.cola.tomados} en proceso · ${x.cola.hechos24} hechos y ${x.cola.errores24} con error en 24 h`),
+          el('dt', {}, 'Biblioteca'), el('dd', {}, textoBiblioteca(x.info?.biblioteca)),
+          el('dt', {}, 'Aprendizaje'), el('dd', {}, aprendizaje(x.info?.estudio))));
     }
     await dibujarDatos();
 
@@ -103,7 +129,9 @@ export function panelIA(contenedor) {
         el('p', {}, 'Sumá esta dirección como un chequeo más en el monitor que ya usás para Render. Responde error solo si la PC no consulta dentro del horario:'),
         el('code', { class: 'url-monitor' }, `${location.origin}/api/ia/estado`)) : null,
       el('div', { class: 'acciones' }, botonClave),
-      zonaClave);
+      zonaClave,
+      ajustesLeti);
+    panelLeti(ajustesLeti).catch(() => {});
   };
   return dibujar();
 }
