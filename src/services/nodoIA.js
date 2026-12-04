@@ -17,8 +17,9 @@ export const TIPO_TARJETA = 'tarjeta_resumen';         // leer el PDF de un resu
 export const TIPO_WA_RESPONDER = 'whatsapp_responder'; // responder una consulta de WhatsApp con el catálogo de la empresa
 export const TIPO_CATALOGO = 'catalogo';               // guardar o borrar un archivo del catálogo en la PC
 export const TIPO_SISTEMA = 'pc_sistema';             // revisiones y mantenimiento de la PC
+export const TIPO_GOOGLE = 'google';                  // crear/mover/borrar eventos y tareas en tu Google (lo hace la PC)
 export const TIPO_DOCUMENTO = 'leti_documento';       // un archivo adjunto en el chat: la PC lo guarda en su biblioteca
-const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC, TIPO_INTENCION, TIPO_TARJETA, TIPO_WA_RESPONDER, TIPO_CATALOGO, TIPO_SISTEMA, TIPO_DOCUMENTO]; // viajan por la escucha (al instante, sin horario)
+const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC, TIPO_INTENCION, TIPO_TARJETA, TIPO_WA_RESPONDER, TIPO_CATALOGO, TIPO_SISTEMA, TIPO_DOCUMENTO, TIPO_GOOGLE]; // viajan por la escucha (al instante, sin horario)
 const RESERVA_LETI_MINUTOS = 5;  // una respuesta de Leti que la PC tomó y no devolvió se vuelve a ofrecer antes
 const ESPERA_ESCUCHA_MS = 25e3;  // cuánto queda abierta la consulta de la PC esperando un mensaje para Leti
 const LETI_DISPONIBLE_SEG = 90;  // si la PC escuchó hace menos que esto, Leti está disponible
@@ -187,6 +188,21 @@ const limpiarInfo = (info = {}) => ({
       swapUsadoMB: numero(info.recursos.swapUsadoMB, 1e7),
       carga: numero(info.recursos.carga, 1000),
       nucleos: numero(info.recursos.nucleos, 1024),
+    },
+  } : {}),
+  // Google Calendar: si está conectado en la PC, y tus próximos eventos (para "¿qué tengo mañana?").
+  ...(info.google && typeof info.google === 'object' ? {
+    google: {
+      conectado: info.google.conectado === true,
+      configurado: info.google.configurado === true,
+      cuenta: String(info.google.cuenta || '').slice(0, 120),
+      error: String(info.google.error || '').slice(0, 200),
+      eventos: (Array.isArray(info.google.eventos) ? info.google.eventos : []).slice(0, 100).map((e) => ({
+        id: String(e?.id || '').slice(0, 200),
+        titulo: String(e?.titulo || '').slice(0, 150),
+        inicio: e?.inicio && !Number.isNaN(new Date(e.inicio).getTime()) ? String(e.inicio).slice(0, 40) : null,
+        todoElDia: e?.todoElDia === true,
+      })).filter((e) => e.id && e.inicio),
     },
   } : {}),
   // Cómo va el estudio de la biblioteca (sin contenido: porcentaje y nombres de archivos).

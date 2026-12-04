@@ -43,6 +43,14 @@ function aprendizaje(e) {
   return el('span', {}, barra, `${e.porcentaje} % · ${e.terminados} de ${e.documentos} documentos${detalle ? ` · ${detalle}` : ''}`);
 }
 
+/** Si Leti puede usar tu Google Calendar y Google Tasks (la autorización está en la PC). */
+function textoGoogle(g) {
+  if (!g) return 'Necesita el trabajador 1.12.0 o más nuevo';
+  if (g.conectado) return `Conectado${g.cuenta ? ` con ${g.cuenta}` : ''} · ${g.eventos?.length || 0} eventos próximos${g.error ? ` · último error: ${g.error}` : ''}`;
+  if (g.configurado) return 'Falta autorizar: en la PC corré "node google.mjs autorizar" en /opt/leadflow-trabajador';
+  return 'No conectado (se configura en trabajador.env de la PC)';
+}
+
 /** Chip con el semáforo. Lleva al panel de Plataforma. */
 /** "Memoria: 1,8 GB libres de 7,1 GB · Carga: 3,1 (4 núcleos)", con aviso si está al límite. */
 function textoRecursos(r) {
@@ -109,7 +117,8 @@ export function panelIA(contenedor) {
           el('dt', {}, 'Leti'), el('dd', {}, x.leti?.estado === 'disponible' ? el('a', { href: '/leti' }, 'Disponible (escuchando todo el día)') : (x.leti?.texto || '—')),
           el('dt', {}, 'Trabajos'), el('dd', {}, `${x.cola.pendientes} esperando · ${x.cola.tomados} en proceso · ${x.cola.hechos24} hechos y ${x.cola.errores24} con error en 24 h`),
           el('dt', {}, 'Biblioteca'), el('dd', {}, textoBiblioteca(x.info?.biblioteca)),
-          el('dt', {}, 'Aprendizaje'), el('dd', {}, aprendizaje(x.info?.estudio))));
+          el('dt', {}, 'Aprendizaje'), el('dd', {}, aprendizaje(x.info?.estudio)),
+          el('dt', {}, 'Google Calendar'), el('dd', {}, textoGoogle(x.info?.google))));
     }
     await dibujarDatos();
 

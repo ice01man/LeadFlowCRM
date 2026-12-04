@@ -1,6 +1,7 @@
 // Leti y el CRM: los seguimientos que proponen los agentes en todas las empresas (fase 1) y la agenda
 // personal del consultor (fase 2). Todo se resuelve por código, con los datos reales: la IA no interviene.
 import { db } from '../store/index.js';
+import * as google from './letiGoogle.js';
 import { badRequest, noEncontrado, conflicto } from '../utils/errores.js';
 import * as agentes from './agentes.js';
 import * as motor from '../agentes/motor.js';
@@ -149,7 +150,9 @@ export function interpretar(textoOriginal = '') {
   if ((x = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)(?:\s+(?:para|de|que\s+diga))?\s*:?|(?:nueva\s+)?tarea\s*:|agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
     const f = leerFecha(recortar(original, x[1]));
     const titulo = (f ? f.resto : recortar(original, x[1])).replace(/^(?:que\s+)/i, '').replace(/\s+(?:para|el|a\s+las)$/i, '').replace(/\s+a$/, '').trim();
-    if (titulo.length >= 3) return { tipo: 'agendar', titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1), fecha: f?.fecha || null, conHora: f?.conHora || false };
+    // "tarea: …", "creame una tarea …": va como tarea (en Google Tasks); lo demás con hora, como evento con aviso
+    const esTarea = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+)?(?:nueva\s+)?tarea\b|(?:nueva\s+)?tarea\s*:)/.test(t);
+    if (titulo.length >= 3) return { tipo: 'agendar', titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1), fecha: f?.fecha || null, conHora: f?.conHora || false, esTarea };
   }
   return null;
 }
@@ -245,7 +248,8 @@ export async function agenda(usuario, { desde = null, hasta = null, ahora = new 
     }
   }
   const dentro = (x) => !x.fecha ? !desde : (!hasta || ymdAR(x.fecha) <= ymdAR(hasta)) && (!desde || ymdAR(x.fecha) >= ymdAR(desde) || ymdAR(x.fecha) < ymdAR(ahora));
-  return [...propias, ...planes].filter(dentro).sort((a, b) => (a.fecha ? new Date(a.fecha) : Infinity) - (b.fecha ? new Date(b.fecha) : Infinity));
+  const deGoogle = await google.eventos().catch(() => []);
+  return [...propias, ...planes, ...deGoogle].filter(dentro).sort((a, b) => (a.fecha ? new Date(a.fecha) : Infinity) - (b.fecha ? new Date(b.fecha) : Infinity));
 }
 
 async function textoAgenda(usuario, c, rango, ahora = new Date()) {
@@ -254,7 +258,7 @@ async function textoAgenda(usuario, c, rango, ahora = new Date()) {
   const items = (await agenda(usuario, { hasta, ahora })).filter((x) => !desde || !x.fecha || ymdAR(x.fecha) === ymdAR(desde) || ymdAR(x.fecha) < ymdAR(ahora));
   await db.plataforma.letiConversaciones.update(c._id, { lista: { tipo: 'agenda', items: items.map((x) => ({ origen: x.origen, id: x.id, orgId: x.orgId || null, titulo: x.titulo })) } });
   if (!items.length) return rango === 'manana' ? 'Mañana no tenés nada agendado.' : 'No tenés nada agendado para esta semana. Decime, por ejemplo, "agendá llamar a la granja el jueves a las 10".';
-  const lineas = items.map((x, i) => `${i + 1}. ${cuando(x.fecha, x.conHora, ahora)}: ${x.titulo}${x.cliente ? ` (${x.cliente})` : ''}${x.origen === 'plan' ? ' · plan' : ''}`);
+  const lineas = items.map((x, i) => `${i + 1}. ${cuando(x.fecha, x.conHora, ahora)}: ${x.titulo}${x.cliente ? ` (${x.cliente})` : ''}${x.origen === 'plan' ? ' · plan' : x.origen === 'google' ? ' · Google' : ''}`);
   return `${rango === 'manana' ? 'Para mañana' : 'Esta semana'}:\n${lineas.join('\n')}\n\nPodés decirme "pasá la 2 al lunes", "marcá como hecha la 1" o "agendá …".`;
 }
 
@@ -285,7 +289,9 @@ async function marcarHecha(usuario, c, que) {
     await marcarTarea(ctxDe(usuario, org), item.id, { estado: 'completada' });
     return `Marqué como hecha "${item.titulo}" en el plan de ${org.nombre}. ✔️`;
   }
-  await db.plataforma.agenda.update(item.id, { estado: 'hecha', hechaEn: new Date() });
+  if (item.origen === 'google') return `"${item.titulo}" es un evento de tu Google Calendar: lo manejás desde ahí.`;
+  const hecho = await db.plataforma.agenda.update(item.id, { estado: 'hecha', hechaEn: new Date() });
+  await google.sincronizar(hecho, 'hecha').catch(() => null);
   return `Marqué como hecha "${item.titulo}". ✔️`;
 }
 
@@ -293,19 +299,23 @@ async function mover(usuario, c, que, fecha, conHora) {
   const { item, error } = await buscarItem(usuario, c, que);
   if (error) return error;
   if (item.origen === 'plan') return `"${item.titulo}" es una tarea del plan de consultoría: su fecha se cambia desde el plan del cliente.`;
-  await db.plataforma.agenda.update(item.id, { fecha, conHora });
-  return `Pasé "${item.titulo}" para ${cuando(fecha, conHora)}.`;
+  if (item.origen === 'google') return `"${item.titulo}" es un evento de tu Google Calendar: lo cambiás desde ahí.`;
+  const movido = await db.plataforma.agenda.update(item.id, { fecha, conHora });
+  const g = await google.sincronizar(movido, 'mover').catch(() => null);
+  return `Pasé "${item.titulo}" para ${cuando(fecha, conHora)}.${g ? ' También en tu Google.' : ''}`;
 }
 
 async function cancelar(usuario, c, que) {
   const { item, error } = await buscarItem(usuario, c, que);
   if (error) return error;
   if (item.origen === 'plan') return `"${item.titulo}" es una tarea del plan de consultoría: se cancela desde el plan del cliente.`;
-  await db.plataforma.agenda.update(item.id, { estado: 'cancelada' });
-  return `Saqué "${item.titulo}" de la agenda.`;
+  if (item.origen === 'google') return `"${item.titulo}" es un evento de tu Google Calendar: lo borrás desde ahí.`;
+  const cancelado = await db.plataforma.agenda.update(item.id, { estado: 'cancelada' });
+  const g = await google.sincronizar(cancelado, 'borrar').catch(() => null);
+  return `Saqué "${item.titulo}" de la agenda${g ? ' y de tu Google' : ''}.`;
 }
 
-async function agendar(usuario, { titulo, fecha, conHora }) {
+async function agendar(usuario, { titulo, fecha, conHora, esTarea = false }) {
   // Si el título nombra a un cliente, queda vinculado ("llamar a la granja" → La Granja)
   const orgs = await empresasActivas();
   const t = sinAcentos(titulo);
@@ -313,8 +323,11 @@ async function agendar(usuario, { titulo, fecha, conHora }) {
     const n = sinAcentos(o.nombre).replace(/^(?:la|el|los|las)\s+/, '');
     return n.length >= 3 && t.includes(n);
   });
-  await db.plataforma.agenda.create({ usuarioId: usuario.id, titulo: titulo.slice(0, 200), fecha, conHora, organizacionId: org?._id || null, cliente: org?.nombre || '', origen: 'leti' });
-  return `Agendado: "${titulo}"${fecha ? ` para ${cuando(fecha, conHora)}` : ' (sin fecha)'}${org ? ` · ${org.nombre}` : ''}.`;
+  const item = await db.plataforma.agenda.create({ usuarioId: usuario.id, titulo: titulo.slice(0, 200), fecha, conHora, organizacionId: org?._id || null, cliente: org?.nombre || '', origen: 'leti' });
+  const g = await google.sincronizar(item, 'crear', { esTarea }).catch(() => null);
+  const enGoogle = g === 'evento' ? ' También lo pongo en tu Google Calendar, con aviso 30 minutos antes.'
+    : g === 'tarea' ? ` También va a tus tareas de Google${conHora ? ' (Google Tasks guarda el día, no la hora)' : ''}.` : '';
+  return `Agendado: "${titulo}"${fecha ? ` para ${cuando(fecha, conHora)}` : ' (sin fecha)'}${org ? ` · ${org.nombre}` : ''}.${enGoogle}`;
 }
 
 /** Para el resumen del día: lo agendado para hoy (y lo atrasado). */
@@ -346,7 +359,9 @@ export const listarAgenda = (usuario) => agenda(usuario, {});
 export async function crearItem(usuario, { titulo, fecha, conHora } = {}) {
   const t = String(titulo || '').trim();
   if (t.length < 2) { const e = new Error('Poné un título.'); e.status = 400; throw e; }
-  return db.plataforma.agenda.create({ usuarioId: usuario.id, titulo: t.slice(0, 200), fecha: fecha ? new Date(fecha) : null, conHora: Boolean(conHora), origen: 'manual' });
+  const item = await db.plataforma.agenda.create({ usuarioId: usuario.id, titulo: t.slice(0, 200), fecha: fecha ? new Date(fecha) : null, conHora: Boolean(conHora), origen: 'manual' });
+  await google.sincronizar(item, 'crear').catch(() => null);
+  return item;
 }
 export async function cambiarItem(usuario, id, { estado, fecha, conHora, titulo } = {}) {
   const x = await db.plataforma.agenda.get(id);
@@ -356,7 +371,10 @@ export async function cambiarItem(usuario, id, { estado, fecha, conHora, titulo 
   if (fecha !== undefined) cambios.fecha = fecha ? new Date(fecha) : null;
   if (conHora !== undefined) cambios.conHora = Boolean(conHora);
   if (titulo !== undefined && String(titulo).trim()) cambios.titulo = String(titulo).trim().slice(0, 200);
-  return db.plataforma.agenda.update(id, cambios);
+  const nuevo = await db.plataforma.agenda.update(id, cambios);
+  const accion = cambios.estado === 'cancelada' ? 'borrar' : cambios.estado === 'hecha' ? 'hecha' : ('fecha' in cambios || 'conHora' in cambios) ? 'mover' : null;
+  if (accion) await google.sincronizar(nuevo, accion).catch(() => null);
+  return nuevo;
 }
 
 // ---------- Pendientes de aprobación (pantalla de agenda) ----------

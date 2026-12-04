@@ -43,10 +43,12 @@ function formularioAlta() {
 }
 
 function fila(x) {
-  const casilla = el('input', { type: 'checkbox', 'aria-label': `Marcar como hecha: ${x.titulo}`, disabled: x.origen === 'plan', title: x.origen === 'plan' ? 'Las tareas del plan se completan desde el plan del cliente (o pidiéndoselo a Leti)' : '' });
+  const soloLectura = x.origen === 'plan' || x.origen === 'google';
+  const casilla = el('input', { type: 'checkbox', 'aria-label': `Marcar como hecha: ${x.titulo}`, disabled: soloLectura,
+    title: x.origen === 'plan' ? 'Las tareas del plan se completan desde el plan del cliente (o pidiéndoselo a Leti)' : x.origen === 'google' ? 'Es un evento de tu Google Calendar: se maneja desde ahí' : '' });
   casilla.addEventListener('change', () => conBoton(casilla, async () => { await api('PUT', `/plataforma/leti/agenda/${x.id}`, { estado: 'hecha' }); aviso('¡Hecho!'); dibujar(); }));
   const extra = [];
-  if (x.origen !== 'plan') {
+  if (!soloLectura) {
     const mover = el('input', { type: 'date', value: x.fecha ? diaAR(x.fecha) : '', 'aria-label': `Cambiar el día de ${x.titulo}`, class: 'agenda-mover' });
     mover.addEventListener('change', () => conBoton(mover, async () => {
       const h = x.conHora ? hora(x.fecha) : '12:00';
@@ -60,7 +62,7 @@ function fila(x) {
   return el('li', { class: 'agenda-item' }, casilla,
     el('div', {}, el('span', {}, x.titulo),
       el('span', { class: 'suave chico-texto' }, ` ${x.fecha ? `${diaLargo(x.fecha)}${x.conHora ? ` · ${hora(x.fecha)}` : ''}` : ''}${x.cliente ? ` · ${x.cliente}` : ''}`),
-      x.origen === 'plan' ? el('span', { class: 'etiqueta' }, 'plan') : null),
+      x.origen === 'plan' ? el('span', { class: 'etiqueta' }, 'plan') : x.origen === 'google' ? el('span', { class: 'etiqueta' }, 'Google') : null),
     el('div', { class: 'agenda-acciones' }, ...extra));
 }
 

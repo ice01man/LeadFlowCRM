@@ -17,10 +17,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
 import { crearEstudio } from './estudio.mjs';
+import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -170,7 +171,7 @@ function frenarEstudio() {
   if (estudiando) estudiando.abort();
 }
 
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen() });
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen(), google: google.estado() });
 
 async function ollamaDisponible() {
   try {
@@ -392,6 +393,7 @@ const enCurso = new Set(); // ids que se están haciendo (si LeadFlow los vuelve
 function carrilDe(t) {
   if (t.tipo === 'pc_accion') return 'escritorio';
   if (t.tipo === 'leti_documento') return 'documentos';
+  if (t.tipo === 'google') return 'google';
   if (t.tipo === 'pc_sistema') return ['actualizar', 'seguridad', 'limpiar', 'instalar'].includes(t.entrada?.accion) ? 'pc-largo' : 'pc';
   return 'ia';
 }
@@ -427,6 +429,7 @@ async function resolver(t) {
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
     else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
     else if (t.tipo === 'leti_documento') texto = await guardarDocumento(t.entrada || {});
+    else if (t.tipo === 'google') texto = JSON.stringify(await google.accion(t.entrada || {}));
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
@@ -476,8 +479,8 @@ async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
-    if (!ollama && !['pc_accion', 'pc_sistema', 'leti_documento'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
-    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', leti_documento: `Documento para la biblioteca: ${t.entrada?.nombre}.`, pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');
+    if (!ollama && !['pc_accion', 'pc_sistema', 'leti_documento', 'google'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', leti_documento: `Documento para la biblioteca: ${t.entrada?.nombre}.`, google: `Google Calendar: ${t.entrada?.accion} ${t.entrada?.tipo}.`, pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');
     aCarril(t); // no espera: la escucha sigue atendiendo mientras tanto
   }
 }
@@ -534,6 +537,13 @@ const revisarBiblioteca = () => {
 };
 setTimeout(revisarBiblioteca, 15e3);
 setInterval(revisarBiblioteca, 10 * 60e3);
+// Google Calendar: tus próximos eventos se leen al arrancar y cada 10 minutos (para "¿qué tengo mañana?").
+if (google.conectado()) {
+  log(`Google Calendar: conectado${google.estado().cuenta ? ` con ${google.estado().cuenta}` : ''}.`);
+  const leerGoogle = () => google.proximos().catch(() => {});
+  setTimeout(leerGoogle, 5e3);
+  setInterval(leerGoogle, 10 * 60e3);
+}
 // El estudio se fija cada 30 s si puede leer un poco más (respetando los límites de arriba).
 if (ESTUDIO.activo) {
   log(`Estudio: activo, hasta ${ESTUDIO.cpu} % de CPU, con al menos ${ESTUDIO.ramMinMB} MB libres y ${ESTUDIO.discoMin} % de SSD libre.`);

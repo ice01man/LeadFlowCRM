@@ -125,7 +125,7 @@ export async function iniciarStore() {
     db.plataforma.finanzasMovimientos = repoMemoria({ defaults: { naturaleza: 'variable', categoria: 'Otros', moneda: 'ARS', origen: 'manual' } });
     db.plataforma.finanzasFijos = repoMemoria({ defaults: { categoria: 'Otros', moneda: 'ARS', activo: true } });
     db.plataforma.finanzasResumenes = repoMemoria({ defaults: { estado: 'listo', archivo: '', marca: '', banco: '', montos: {}, usd: {}, tasas: {}, fechas: {}, encontrados: [], revision: [], error: '', cargado: '', movimientos: [], trabajoId: null } });
-    db.plataforma.agenda = repoMemoria({ defaults: { fecha: null, conHora: false, estado: 'pendiente', organizacionId: null, cliente: '', origen: 'leti', hechaEn: null } });
+    db.plataforma.agenda = repoMemoria({ defaults: { fecha: null, conHora: false, estado: 'pendiente', organizacionId: null, cliente: '', origen: 'leti', hechaEn: null, googleTipo: '', googleId: '', googleError: '' } });
     db._negocio.waConversaciones = repoMemoria({ defaults: { nombre: '', contactoId: null, modo: 'leti', ultimaEntrante: null, ultimaActividad: null, sinLeer: 0, pendiente: false } });
     db._negocio.waMensajes = repoMemoria({ defaults: { texto: '', estado: 'recibido', fuentes: [], waId: '', trabajoId: '', error: '', enviadoPor: '' } });
     db._negocio.catalogo = repoMemoria({ defaults: { tamano: 0, estado: 'subiendo', detalle: '', trabajoId: '' } });

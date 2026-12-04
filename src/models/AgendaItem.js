@@ -13,6 +13,10 @@ const agendaSchema = new Schema({
   cliente: { type: String, default: '' },
   origen: { type: String, default: 'leti' },
   hechaEn: { type: Date, default: null },
+  // Copia en tu Google (si está conectado en la PC): evento del calendario o tarea de Google Tasks
+  googleTipo: { type: String, default: '' },   // 'evento' | 'tarea'
+  googleId: { type: String, default: '' },
+  googleError: { type: String, default: '' },
 }, { timestamps: true });
 
 agendaSchema.index({ usuarioId: 1, estado: 1, fecha: 1 });
