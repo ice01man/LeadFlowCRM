@@ -2,6 +2,7 @@
 import { el, irA, poner, vaciar, sesion, barra, aviso, conBoton, parametro } from './ui.js';
 import { api } from './api.js';
 import { textoRico } from './textoRico.js';
+import { puedeHablar, leer } from './letiVoz.js';
 
 const s = await sesion();
 if (!s.esSuperadmin) await irA('/inicio');
@@ -70,34 +71,6 @@ microfono?.addEventListener('click', () => {
   microfono.classList.add('activo');
 });
 
-// Leer en voz alta: también lo hace el navegador, con la voz en español que tenga instalada.
-const puedeHablar = 'speechSynthesis' in window;
-// Voces femeninas conocidas en español (Windows, Edge, Chrome, Android, Apple). Se prefieren en ese orden.
-const FEMENINAS = /elena|tomas?a|sabina|helena|laura|paulina|m[oó]nica|dalia|luc[ií]a|elvira|paloma|isabela|marisol|camila|valentina|francisca|catalina|ximena|larissa|google espa[nñ]ol/i;
-let vozElegida = '';
-try { vozElegida = localStorage.getItem('leti-voz') || ''; } catch { /* sin almacenamiento */ }
-const vocesEspanol = () => speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('es'));
-function vozEspanol() {
-  const voces = vocesEspanol();
-  if (vozElegida) { const v = voces.find((x) => x.name === vozElegida); if (v) return v; }
-  const sabrina = voces.find((v) => /sabrina/i.test(v.name)); // la voz elegida para Leti (Windows: Microsoft Sabrina)
-  if (sabrina) return sabrina;
-  const femenina = (lista) => lista.find((v) => FEMENINAS.test(v.name));
-  return femenina(voces.filter((v) => v.lang === 'es-AR')) || femenina(voces.filter((v) => /es-(419|US|MX)/.test(v.lang))) || femenina(voces)
-    || voces.find((v) => v.lang === 'es-AR') || voces[0];
-}
-function textoPlano(t) { return String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim(); }
-function leer(texto, boton) {
-  if (speechSynthesis.speaking) { speechSynthesis.cancel(); if (boton?.dataset.hablando) return; }
-  const u = new SpeechSynthesisUtterance(textoPlano(texto));
-  u.lang = 'es-AR';
-  const voz = vozEspanol();
-  if (voz) u.voice = voz;
-  document.querySelectorAll('[data-hablando]').forEach((b) => { delete b.dataset.hablando; b.textContent = 'Escuchar'; });
-  if (boton) { boton.dataset.hablando = '1'; boton.textContent = 'Callar'; }
-  u.onend = () => { if (boton) { delete boton.dataset.hablando; boton.textContent = 'Escuchar'; } };
-  speechSynthesis.speak(u);
-}
 let leerSolo = false;
 try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
 const leidos = new Set();
@@ -166,8 +139,26 @@ function burbuja(m) {
     aprobar = el('div', { class: 'acciones leti-aprobar' }, si, no,
       esComando ? el('label', { class: 'leti-casilla' }, aprender, 'La próxima hacelo sola') : null);
   }
+  // Diagnóstico: cada acción propuesta se pasa al plan de la empresa, a tu agenda o se descarta
+  let propuestas = null;
+  if (m.propuestas?.items?.length) {
+    const HECHO = { plan: '✓ En el plan', agenda: '✓ En tu agenda', descartar: 'Descartada' };
+    propuestas = el('ul', { class: 'leti-propuestas' }, m.propuestas.items.map((x) => {
+      const boton = (texto, destino, clase) => {
+        const b = el('button', { type: 'button', class: clase }, texto);
+        b.addEventListener('click', () => conBoton(b, async () => {
+          actual = await api('POST', `/plataforma/leti/mensajes/${m._id}/propuestas/${x.id}`, { destino });
+          dibujarHilo();
+        }));
+        return b;
+      };
+      return el('li', {}, el('span', {}, x.titulo),
+        x.destino ? el('span', { class: 'suave chico-texto' }, HECHO[x.destino])
+          : el('span', { class: 'acciones' }, boton('Al plan', 'plan', 'chico'), boton('A mi agenda', 'agenda', 'secundario chico'), boton('Descartar', 'descartar', 'enlace leti-borrar')));
+    }));
+  }
   return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null, escuchar),
-    el('div', { class: 'leti-texto' }, textoRico(m.texto)), fuentes, aprobar);
+    el('div', { class: 'leti-texto' }, textoRico(m.texto)), propuestas, fuentes, aprobar);
 }
 
 function bienvenida() {
@@ -262,27 +253,9 @@ verConv.addEventListener('click', () => {
   verConv.setAttribute('aria-expanded', String(abierto));
 });
 
-// Biblioteca: qué materia usar para responder (se guarda en este dispositivo).
+// Biblioteca: qué materia usar para responder (se elige en Plataforma → Leti; se guarda en este dispositivo).
 let usoBiblioteca = 'auto';
 try { usoBiblioteca = localStorage.getItem('leti-biblioteca') || 'auto'; } catch { /* sin almacenamiento */ }
-const selectorBiblioteca = el('select', { id: 'leti-biblioteca' });
-const estadoBiblioteca = el('p', { class: 'suave chico-texto' });
-function dibujarBiblioteca() {
-  const b = estado.biblioteca;
-  const materias = b?.materias || [];
-  if (usoBiblioteca !== 'auto' && usoBiblioteca !== 'no' && !materias.some((m) => m.nombre === usoBiblioteca)) usoBiblioteca = 'auto';
-  poner(vaciar(selectorBiblioteca),
-    el('option', { value: 'auto', selected: usoBiblioteca === 'auto' }, 'Buscar en toda la biblioteca'),
-    materias.map((m) => el('option', { value: m.nombre, selected: usoBiblioteca === m.nombre }, `Solo ${m.nombre} (${m.documentos})`)),
-    el('option', { value: 'no', selected: usoBiblioteca === 'no' }, 'No usar la biblioteca'));
-  estadoBiblioteca.textContent = !b ? 'La PC todavía no informó su biblioteca (actualizá el trabajador).'
-    : !b.documentos ? 'Vacía: copiá PDFs a la carpeta Biblioteca de la PC, una subcarpeta por materia.'
-      : `${b.documentos} documento${b.documentos === 1 ? '' : 's'} en ${materias.length} materia${materias.length === 1 ? '' : 's'}${b.indexando ? ' · indexando…' : ''}${b.conError ? ` · ${b.conError} sin texto para buscar` : ''}.`;
-}
-selectorBiblioteca.addEventListener('change', () => {
-  usoBiblioteca = selectorBiblioteca.value;
-  try { localStorage.setItem('leti-biblioteca', usoBiblioteca); } catch { /* sin almacenamiento */ }
-});
 
 // Lo que Leti aprendió: recuerdos ("acordate que…") y frases de música. Se ven y se borran acá.
 const listaRecuerdos = el('ul', { class: 'leti-aprendido' });
@@ -304,14 +277,6 @@ function dibujarAprendido() {
     : el('li', { class: 'suave' }, 'Ninguna todavía. Se aprenden solas cuando le pedís música con tus palabras.'));
 }
 
-// Personalidad: indicaciones propias que Leti tiene en cuenta siempre.
-const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
-indicaciones.value = estado.instrucciones || '';
-const guardar = el('button', { type: 'button', class: 'chico' }, 'Guardar');
-guardar.addEventListener('click', () => conBoton(guardar, async () => {
-  await api('PUT', '/plataforma/leti', { instrucciones: indicaciones.value });
-  aviso('Leti va a tener en cuenta tus indicaciones desde el próximo mensaje.');
-}));
 const borrar = el('button', { type: 'button', class: 'peligro chico' }, 'Borrar esta conversación');
 const zonaBorrar = el('div', { class: 'acciones' }, borrar);
 borrar.addEventListener('click', () => conBoton(borrar, async () => {
@@ -323,43 +288,6 @@ borrar.addEventListener('click', () => conBoton(borrar, async () => {
   abrir(null);
 }));
 
-// Elegir la voz: se listan las voces en español que tiene este dispositivo (cambian según el navegador).
-const selectorVoz = el('select', { id: 'leti-voz' });
-function llenarVoces() {
-  const voces = vocesEspanol();
-  const automatica = vozEspanol();
-  poner(vaciar(selectorVoz),
-    el('option', { value: '' }, `Automática (femenina si hay)${automatica ? ` · ${automatica.name}` : ''}`),
-    voces.map((v) => el('option', { value: v.name, selected: v.name === vozElegida }, `${v.name} (${v.lang})`)));
-}
-if (puedeHablar) {
-  llenarVoces();
-  speechSynthesis.addEventListener?.('voiceschanged', llenarVoces);
-  selectorVoz.addEventListener('change', () => {
-    vozElegida = selectorVoz.value;
-    try { localStorage.setItem('leti-voz', vozElegida); } catch { /* sin almacenamiento */ }
-    leer('Hola, soy Leti. Así suena mi voz.');
-  });
-}
-const casillaLeer = el('input', { type: 'checkbox', id: 'leti-leer' });
-casillaLeer.checked = leerSolo;
-casillaLeer.addEventListener('change', () => {
-  leerSolo = casillaLeer.checked;
-  try { localStorage.setItem('leti-leer', leerSolo ? '1' : '0'); } catch { /* sin almacenamiento */ }
-  if (!leerSolo && puedeHablar) speechSynthesis.cancel();
-});
-poner(panelConv,
-  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Biblioteca'),
-    el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en'), selectorBiblioteca, estadoBiblioteca),
-  el('details', { class: 'leti-ajustes', open: true }, el('summary', {}, 'Personalidad de Leti'),
-    el('label', { for: 'leti-indicaciones' }, 'Indicaciones que tiene en cuenta siempre'), indicaciones,
-    el('div', { class: 'acciones' }, guardar),
-    puedeHablar ? el('label', { class: 'leti-casilla' }, casillaLeer, 'Leer las respuestas en voz alta en este dispositivo') : null,
-    puedeHablar ? el('label', { for: 'leti-voz' }, 'Voz de Leti en este dispositivo') : null,
-    puedeHablar ? selectorVoz : null,
-    Reconocimiento ? el('p', { class: 'suave chico-texto' }, 'El dictado y la voz los hace el navegador. En Chrome, el dictado pasa por los servidores de Google para convertir la voz en texto.') : null),
-  el('p', { class: 'suave chico-texto' }, 'Tu agenda está en el menú Agenda. Las charlas se guardan: preguntale por un tema ("¿qué hablamos de…?") y Leti lo busca.'));
-
 // Una sola charla continua: "Nueva charla" empieza de cero (lo anterior queda guardado para que Leti lo recuerde).
 const nuevaCharla = el('button', { type: 'button', class: 'secundario chico' }, 'Nueva charla');
 nuevaCharla.addEventListener('click', () => abrir(null));
@@ -367,13 +295,12 @@ nuevaCharla.addEventListener('click', () => abrir(null));
 poner(app,
   el('div', { class: 'encabezado' },
     el('div', {}, el('h1', {}, 'Leti'), el('p', { class: 'sub' }, chip)),
-    el('div', { class: 'acciones' }, nuevaCharla, verConv)),
-  el('div', { class: 'leti-pantalla' }, panelConv, el('section', { class: 'leti-chat' }, hilo, formulario)));
+    el('div', { class: 'acciones' }, nuevaCharla, el('a', { href: '/plataforma#leti', class: 'boton secundario chico', title: 'Biblioteca, personalidad y voz de Leti' }, 'Ajustes'))),
+  el('div', { class: 'leti-pantalla sin-lateral' }, el('section', { class: 'leti-chat' }, hilo, formulario)));
 
 dibujarEstado();
-dibujarBiblioteca();
 dibujarAprendido();
 await abrir(parametro('c') || estado.conversaciones[0]?._id || null);
 setInterval(async () => {
-  try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); dibujarBiblioteca(); dibujarAprendido(); } catch { /* sin red: se vuelve a intentar */ }
+  try { estado = { ...estado, ...(await api('GET', '/plataforma/leti')), conversaciones: estado.conversaciones }; dibujarEstado(); dibujarAprendido(); } catch { /* sin red: se vuelve a intentar */ }
 }, 30e3);

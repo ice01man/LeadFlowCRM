@@ -9,6 +9,7 @@ import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
 import * as letiCRM from './letiCRM.js';
 import * as letiPC from './letiPC.js';
+import * as diagnostico from './letiDiagnostico.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -56,7 +57,13 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
   if (!m || m.estado !== 'pendiente') return;
   const desde = trabajo.ref?.desde || trabajo.createdAt;
   const segundos = desde ? Math.round((Date.now() - new Date(desde)) / 1000) : null;
-  await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
+  const d = trabajo.ref?.diagnostico;
+  if (d) {
+    // Diagnóstico: los números (del sistema) + el análisis (de la PC) + las acciones como botones
+    const items = diagnostico.acciones(respuesta);
+    const texto = `**Diagnóstico comercial de ${d.nombre}**\n\n**Los números**\n${d.numeros}\n\n${respuesta}${items.length ? '\n\nElegí qué hacer con cada acción:' : ''}`;
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', avance: '', texto, segundos, fuentes, propuestas: items.length ? { organizacionId: d.organizacionId, nombre: d.nombre, items } : null });
+  } else await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
 
@@ -136,7 +143,11 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // LeadFlow: "¿qué tengo hoy?", "¿cómo viene X?", "¿qué tengo para cobrar?" se responden por código.
-  const nombresClientes = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
+  const organizaciones = await db.plataforma.organizaciones.list({}, { limit: 500 });
+  const nombresClientes = organizaciones.map((o) => o.nombre);
+  // "Hacé un diagnóstico de X": números calculados acá + interpretación de la PC con lo que estudió.
+  const pedidoDiag = diagnostico.interpretar(contenido, organizaciones);
+  if (pedidoDiag) return pedirDiagnostico(usuario, c, pedidoDiag, nombresClientes);
   // Seguimientos de los agentes y agenda: "¿a quién contacto hoy?", "agendá …", "pasá la 2 al lunes".
   // La PC: "¿cómo está la PC?", "limpiá la PC", "ejecutá: …", "en la PC, …"
   const pedidoPC = letiPC.interpretar(contenido);
@@ -205,6 +216,7 @@ export async function estado(usuario) {
     modelo: n?.info?.modelo || '',
     instrucciones: n?.leti?.instrucciones || '',
     biblioteca: n?.info?.biblioteca || null,
+    estudio: n?.info?.estudio || null,
     recuerdos: (await recuerdos.listarRecuerdos(usuario.id)).map((r) => ({ _id: r._id, texto: r.texto })),
     frases: (await recuerdos.frasesAprendidas(usuario.id)).map((f) => ({ _id: f._id, ejemplo: f.ejemplo || f.frase, pedido: f.pedido, usos: f.usos })),
     conversaciones: conversaciones.map((c) => ({ _id: c._id, titulo: c.titulo, ultimaActividad: c.ultimaActividad })),
@@ -381,6 +393,49 @@ nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
   await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }] });
 });
 nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
+
+// ---------- Diagnóstico comercial ----------
+
+async function pedirDiagnostico(usuario, c, pedido, nombres) {
+  if (!pedido.organizacion) {
+    const texto = `No encontré la empresa "${pedido.buscado}". ${nombres.length ? `Tengo: ${nombres.join(', ')}.` : 'Todavía no tenés empresas cargadas.'}`;
+    return db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'diagnostico' });
+  }
+  const { _id: orgId, nombre } = pedido.organizacion;
+  const m = await diagnostico.metricas(orgId);
+  const numeros = diagnostico.textoMetricas(m);
+  const respuesta = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'diagnostico', avance: 'Calculé los números; ahora los analizo con lo que estudié…' });
+  const trabajo = await nodo.encolar({
+    tipo: nodo.TIPO_LETI,
+    entrada: {
+      sistema: diagnostico.instrucciones(nombre, m),
+      mensajes: [{ role: 'user', content: `Hacé el diagnóstico comercial de ${nombre}.` }],
+      maxTokens: 1200,
+      biblioteca: 'auto',
+      // Para traer fragmentos y apuntes de marketing y ventas de la biblioteca
+      pregunta: 'estrategia de ventas y marketing para clientes',
+    },
+    ref: { mensajeId: String(respuesta._id), conversacionId: String(c._id), diagnostico: { organizacionId: String(orgId), nombre, numeros } },
+  });
+  return db.plataforma.letiMensajes.update(respuesta._id, { trabajoId: String(trabajo._id) });
+}
+
+/** "Al plan", "A mi agenda" o "Descartar" una acción propuesta en un diagnóstico. */
+export async function decidirPropuesta(usuario, mensajeId, propuestaId, { destino } = {}) {
+  diagnostico.validarDestino(destino);
+  const m = await db.plataforma.letiMensajes.get(mensajeId).catch(() => null);
+  if (!m?.propuestas) throw diagnostico.sinMensaje();
+  const c = await propia(usuario, m.conversacionId);
+  const items = (m.propuestas.items || []).map((x) => ({ ...x }));
+  const item = items.find((x) => x.id === propuestaId);
+  if (!item) throw diagnostico.sinMensaje();
+  if (item.destino) throw badRequest('Esa acción ya la decidiste.');
+  if (destino === 'plan') await diagnostico.alPlan(m.propuestas.organizacionId, item.titulo);
+  if (destino === 'agenda') await letiCRM.crearItem(usuario, { titulo: `${m.propuestas.nombre}: ${item.titulo}` });
+  item.destino = destino;
+  await db.plataforma.letiMensajes.update(m._id, { propuestas: { ...m.propuestas, items } });
+  return conversacion(usuario, c._id);
+}
 
 /** Vuelve a pedir la última respuesta que falló. */
 /**
