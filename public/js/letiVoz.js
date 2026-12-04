@@ -21,12 +21,23 @@ export function vozEspanol() {
     || voces.find((v) => v.lang === 'es-AR') || voces[0];
 }
 function textoPlano(t) { return String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim(); }
-export function leer(texto, boton) {
+// El navegador carga la lista de voces de a poco: hasta que llega, se espera (como mucho 2 s) para no hablar con la voz por defecto.
+function vocesListas() {
+  if (speechSynthesis.getVoices().length) return Promise.resolve();
+  return new Promise((ok) => {
+    const listo = () => { speechSynthesis.removeEventListener?.('voiceschanged', listo); ok(); };
+    speechSynthesis.addEventListener?.('voiceschanged', listo);
+    setTimeout(listo, 2000);
+  });
+}
+
+export async function leer(texto, boton) {
   if (speechSynthesis.speaking) { speechSynthesis.cancel(); if (boton?.dataset.hablando) return; }
+  await vocesListas();
   const u = new SpeechSynthesisUtterance(textoPlano(texto));
-  u.lang = 'es-AR';
   const voz = vozEspanol();
-  if (voz) u.voice = voz;
+  // El idioma tiene que ser el de la voz (Sabrina es es-MX): si no coinciden, Chrome y Edge usan la voz por defecto (Raúl).
+  if (voz) { u.voice = voz; u.lang = voz.lang; } else u.lang = 'es-AR';
   document.querySelectorAll('[data-hablando]').forEach((b) => { delete b.dataset.hablando; b.textContent = 'Escuchar'; });
   if (boton) { boton.dataset.hablando = '1'; boton.textContent = 'Callar'; }
   u.onend = () => { if (boton) { delete boton.dataset.hablando; boton.textContent = 'Escuchar'; } };
