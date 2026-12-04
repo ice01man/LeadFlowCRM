@@ -23,7 +23,9 @@ const VACIAS = new Set(('a al algo algun alguna algunos ante antes aqui asi aun 
 
 const sinAcentos = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
-export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
+export function crearBiblioteca({ carpeta, carpetas: varias, archivoDb, log = () => {} }) {
+  // Puede leer de varias carpetas (por ejemplo, la del HDD y la del SSD): la materia es la primera subcarpeta.
+  const carpetas = (varias && varias.length ? varias : [carpeta]).filter(Boolean);
   let db = null;
   let indexando = false;
   let ultimoError = '';
@@ -50,7 +52,6 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
   /** Recorre la carpeta: materia = primera subcarpeta (o "General" si el archivo está suelto). */
   function listarArchivos() {
     const encontrados = [];
-    if (!fs.existsSync(carpeta)) return encontrados;
     const recorrer = (dir, materia, nivel) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         if (e.name.startsWith('.')) continue;
@@ -62,7 +63,7 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
         }
       }
     };
-    recorrer(carpeta, '', 0);
+    for (const raiz of carpetas) if (fs.existsSync(raiz)) recorrer(raiz, '', 0);
     return encontrados;
   }
 
@@ -268,13 +269,14 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
    * Busca fragmentos para una pregunta. Solo devuelve los que comparten al menos dos palabras
    * importantes con la pregunta (o la única, si tiene una), para no meter ruido en la respuesta.
    */
-  function buscar(pregunta, materia = null, { minimo: minimoPedido = 2, proporcion = 0 } = {}) {
+  function buscar(pregunta, materia = null, { minimo: minimoPedido = 2, proporcion = 0, archivo = null } = {}) {
     const t = terminos(pregunta);
     if (!t.length) return [];
     const base = abrir();
     const consulta = t.map((p) => `"${p}"*`).join(' OR ');
-    const filas = base.prepare(`SELECT texto, materia, archivo, pagina, bm25(fragmentos) AS puntaje FROM fragmentos WHERE fragmentos MATCH ? ${materia ? 'AND materia = ?' : ''} ORDER BY puntaje LIMIT 20`)
-      .all(...(materia ? [consulta, materia] : [consulta]));
+    const filtros = [materia ? 'AND materia = ?' : '', archivo ? 'AND archivo = ?' : ''].join(' ');
+    const filas = base.prepare(`SELECT texto, materia, archivo, pagina, bm25(fragmentos) AS puntaje FROM fragmentos WHERE fragmentos MATCH ? ${filtros} ORDER BY puntaje LIMIT 20`)
+      .all(consulta, ...(materia ? [materia] : []), ...(archivo ? [archivo] : []));
     // En automático se pide que coincida buena parte de la pregunta (si no, cita apuntes que no tienen nada que ver)
     const minimo = Math.min(Math.max(minimoPedido, Math.ceil(t.length * proporcion)), t.length);
     const elegidos = [];
@@ -291,6 +293,17 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
     return elegidos;
   }
 
+  /** Los primeros fragmentos de un documento (para "resumilo" o preguntas que no comparten palabras con el texto). */
+  function inicioDe(archivo, cuantos = 4) {
+    return abrir().prepare('SELECT texto, materia, archivo, pagina FROM fragmentos WHERE archivo = ? ORDER BY CAST(pagina AS INTEGER), rowid LIMIT ?')
+      .all(archivo, cuantos).map((f) => ({ texto: f.texto, materia: f.materia, archivo: f.archivo, pagina: Number(f.pagina) }));
+  }
+
+  /** Cómo quedó un documento en el índice. */
+  function documento(ruta) {
+    return abrir().prepare('SELECT materia, archivo, paginas, fragmentos, error FROM documentos WHERE ruta = ?').get(ruta) || null;
+  }
+
   /** Resumen sin contenido, para mostrar en LeadFlow. */
   function resumen() {
     try {
@@ -304,5 +317,12 @@ export function crearBiblioteca({ carpeta, archivoDb, log = () => {} }) {
     }
   }
 
-  return { revisar, buscar, resumen, error: () => ultimoError };
+  /** Indexa ya un archivo recién guardado (sin esperar a la revisión de toda la carpeta). */
+  async function agregar(ruta, materia) {
+    const st = fs.statSync(ruta);
+    await indexarDocumento({ ruta, materia, archivo: path.basename(ruta), tam: st.size, mtime: st.mtimeMs });
+    return documento(ruta);
+  }
+
+  return { revisar, buscar, inicioDe, agregar, documento, resumen, carpetas, error: () => ultimoError };
 }

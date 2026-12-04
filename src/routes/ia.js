@@ -53,6 +53,7 @@ export function montarPanelIA(plataforma) {
   plataforma.get('/leti', async (req, res) => res.json(await leti.estado(req.usuario)));
   plataforma.put('/leti', async (req, res) => res.json(await leti.configurar(req.body || {})));
   plataforma.post('/leti/mensajes', async (req, res) => res.status(201).json(await leti.enviar(req.usuario, req.body || {})));
+  plataforma.post('/leti/archivo', async (req, res) => res.status(201).json(await leti.adjuntar(req.usuario, req.body || {})));
   plataforma.get('/leti/conversaciones/:id', async (req, res) => res.json(await leti.conversacion(req.usuario, req.params.id)));
   plataforma.post('/leti/conversaciones/:id/reintentar', async (req, res) => res.json(await leti.reintentar(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/leti/recuerdos/:id', async (req, res) => res.json(await leti.borrarAprendido(req.usuario, 'recuerdos', req.params.id)));

@@ -17,7 +17,8 @@ export const TIPO_TARJETA = 'tarjeta_resumen';         // leer el PDF de un resu
 export const TIPO_WA_RESPONDER = 'whatsapp_responder'; // responder una consulta de WhatsApp con el catálogo de la empresa
 export const TIPO_CATALOGO = 'catalogo';               // guardar o borrar un archivo del catálogo en la PC
 export const TIPO_SISTEMA = 'pc_sistema';             // revisiones y mantenimiento de la PC
-const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC, TIPO_INTENCION, TIPO_TARJETA, TIPO_WA_RESPONDER, TIPO_CATALOGO, TIPO_SISTEMA]; // viajan por la escucha (al instante, sin horario)
+export const TIPO_DOCUMENTO = 'leti_documento';       // un archivo adjunto en el chat: la PC lo guarda en su biblioteca
+const TIPOS_ESCUCHA = [TIPO_LETI, TIPO_ACCION_PC, TIPO_INTENCION, TIPO_TARJETA, TIPO_WA_RESPONDER, TIPO_CATALOGO, TIPO_SISTEMA, TIPO_DOCUMENTO]; // viajan por la escucha (al instante, sin horario)
 const RESERVA_LETI_MINUTOS = 5;  // una respuesta de Leti que la PC tomó y no devolvió se vuelve a ofrecer antes
 const ESPERA_ESCUCHA_MS = 25e3;  // cuánto queda abierta la consulta de la PC esperando un mensaje para Leti
 const LETI_DISPONIBLE_SEG = 90;  // si la PC escuchó hace menos que esto, Leti está disponible
@@ -300,7 +301,7 @@ export async function resultado(id, { texto, error, fuentes } = {}, ahora = new 
   }
   // El texto de un resumen de tarjeta es largo y personal: se procesa y no se guarda (ni el PDF que vino de entrada).
   const privado = t.tipo === TIPO_TARJETA;
-  const conArchivo = privado || t.tipo === TIPO_CATALOGO;
+  const conArchivo = privado || t.tipo === TIPO_CATALOGO || t.tipo === TIPO_DOCUMENTO; // el archivo no queda guardado en LeadFlow
   const limpio = String(texto ?? '').trim().slice(0, privado ? 200000 : t.tipo === TIPO_SISTEMA ? 20000 : 8000);
   if (!limpio) throw badRequest('El resultado está vacío.');
   await db.plataforma.trabajosIA.update(id, { estado: 'hecho', resultado: privado ? '(procesado, no se guarda)' : limpio, terminadoEn: ahora, ...(conArchivo ? { entrada: {} } : {}) });

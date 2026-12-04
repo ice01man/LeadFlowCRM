@@ -19,7 +19,7 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -38,7 +38,11 @@ const CONF = {
 };
 const unaVez = process.argv.includes('--una-vez');
 // Biblioteca de Leti: PDF, TXT y MD por materia en la carpeta compartida; índice SQLite junto al trabajador.
-const BIBLIOTECA_DIR = process.env.BIBLIOTECA_DIR || '/srv/compartido/Biblioteca';
+// Dos lugares: la Biblioteca de siempre en el HDD (carpeta compartida) y una en el SSD para lo que llega por el chat.
+// BIBLIOTECA_DIR puede tener varias carpetas separadas por ":".
+const BIBLIOTECA_SSD = process.env.BIBLIOTECA_SSD || path.join(os.homedir(), 'Leti', 'Biblioteca');
+const BIBLIOTECA_DIRS = [...new Set([...(process.env.BIBLIOTECA_DIR || '/srv/compartido/Biblioteca').split(':'), BIBLIOTECA_SSD].map((d) => d.trim()).filter(Boolean))];
+const BIBLIOTECA_DIR = BIBLIOTECA_DIRS.join(' + ');
 const BIBLIOTECA_DB = process.env.BIBLIOTECA_DB || path.join(carpeta, 'biblioteca.db');
 
 const log = (...m) => console.log(new Date().toISOString(), ...m);
@@ -70,7 +74,26 @@ function recursos() {
   } catch { /* no es Linux */ }
   return r;
 }
-const biblioteca = crearBiblioteca({ carpeta: BIBLIOTECA_DIR, archivoDb: BIBLIOTECA_DB, log });
+try { fs.mkdirSync(path.join(BIBLIOTECA_SSD, 'Del chat'), { recursive: true }); } catch (e) { log(`Biblioteca: no pude crear ${BIBLIOTECA_SSD}: ${e.message}`); }
+const biblioteca = crearBiblioteca({ carpetas: BIBLIOTECA_DIRS, archivoDb: BIBLIOTECA_DB, log });
+
+const EXT_DOC = new Set(['.pdf', '.txt', '.md', '.docx', '.doc', '.odt', '.pptx', '.csv', '.xlsx']);
+/** Un archivo que llegó por el chat: se guarda en el SSD, se indexa y se cuenta qué tiene. */
+async function guardarDocumento({ nombre = '', contenido = '', materia = '' } = {}) {
+  const limpio = path.basename(String(nombre)).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'documento.pdf';
+  const ext = path.extname(limpio).toLowerCase();
+  if (!EXT_DOC.has(ext)) throw new Error(`No sé leer archivos ${ext || 'sin extensión'}.`);
+  const carpetaMateria = String(materia || 'Del chat').replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '').slice(0, 60) || 'Del chat';
+  const dir = path.join(BIBLIOTECA_SSD, carpetaMateria);
+  fs.mkdirSync(dir, { recursive: true });
+  const datos = Buffer.from(String(contenido), 'base64');
+  // Si ya hay uno igual (mismo nombre y tamaño) se reusa; si el nombre está tomado por otro, se numera.
+  let ruta = path.join(dir, limpio);
+  for (let i = 2; fs.existsSync(ruta) && fs.statSync(ruta).size !== datos.length; i += 1) ruta = path.join(dir, `${path.basename(limpio, ext)} (${i})${ext}`);
+  if (!fs.existsSync(ruta)) fs.writeFileSync(ruta, datos);
+  const d = await biblioteca.agregar(ruta, carpetaMateria);
+  return JSON.stringify({ archivo: path.basename(ruta), materia: carpetaMateria, paginas: d?.paginas || 0, fragmentos: d?.fragmentos || 0, error: d?.error || '' });
+}
 // Catálogos de las empresas para WhatsApp: una carpeta por empresa (los archivos los suben desde LeadFlow).
 const CATALOGO_DIR = process.env.CATALOGO_DIR || path.join(carpeta, 'catalogos');
 const catalogo = crearBiblioteca({ carpeta: CATALOGO_DIR, archivoDb: process.env.CATALOGO_DB || path.join(carpeta, 'catalogos.db'), log: (m) => log(m.replace(/^Biblioteca/, 'Catálogo')) });
@@ -118,13 +141,20 @@ async function redactar({ sistema, usuario, maxTokens }) {
  * se suman los fragmentos encontrados (con archivo y página) y se devuelven como fuentes.
  * Con "formato", el modelo está obligado a responder JSON con ese esquema (para interpretar pedidos).
  */
-async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '' }) {
+async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '' }) {
   let instrucciones = sistema || '';
   let fuentes = [];
   let historial = Array.isArray(mensajes) ? [...mensajes] : [];
-  if (!formato && modoBiblio !== 'no' && pregunta) {
+  if (!formato && (modoBiblio !== 'no' || documento) && pregunta) {
     let encontrados = [];
-    try { encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio); } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
+    try {
+      if (documento) {
+        // Hay un documento adjunto en esta charla: primero se busca ahí; si la pregunta no comparte palabras ("resumilo"), va el principio.
+        encontrados = biblioteca.buscar(pregunta, null, { archivo: documento, minimo: 1 });
+        if (encontrados.length < 2) encontrados = [...encontrados, ...biblioteca.inicioDe(documento, 4 - encontrados.length)];
+      }
+      if (!encontrados.length && modoBiblio !== 'no') encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio);
+    } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
@@ -281,6 +311,7 @@ const carriles = new Map();
 const enCurso = new Set(); // ids que se están haciendo (si LeadFlow los vuelve a mandar, no se repiten)
 function carrilDe(t) {
   if (t.tipo === 'pc_accion') return 'escritorio';
+  if (t.tipo === 'leti_documento') return 'documentos';
   if (t.tipo === 'pc_sistema') return ['actualizar', 'seguridad', 'limpiar', 'instalar'].includes(t.entrada?.accion) ? 'pc-largo' : 'pc';
   return 'ia';
 }
@@ -311,6 +342,7 @@ async function resolver(t) {
     let fuentes = [];
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
     else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
+    else if (t.tipo === 'leti_documento') texto = await guardarDocumento(t.entrada || {});
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});
     else if (t.tipo === 'tarjeta_resumen') texto = await leerResumenTarjeta(t.entrada || {});
     else if (t.tipo === 'catalogo') texto = await trabajoCatalogo(t.entrada || {});
@@ -356,8 +388,8 @@ async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
   for (const t of r.trabajos) {
-    if (!ollama && !['pc_accion', 'pc_sistema'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
-    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');
+    if (!ollama && !['pc_accion', 'pc_sistema', 'leti_documento'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
+    log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', leti_documento: `Documento para la biblioteca: ${t.entrada?.nombre}.`, pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');
     aCarril(t); // no espera: la escucha sigue atendiendo mientras tanto
   }
 }

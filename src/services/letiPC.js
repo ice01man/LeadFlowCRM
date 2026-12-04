@@ -90,6 +90,7 @@ export function interpretar(textoOriginal = '') {
   if (/^(?:que\s+(?:estas|tenes|andas)\s+(?:vigilando|revisando|controlando|monitoreando|chequeando)(?:\s+(?:ahora|en\s+la\s+(?:pc|compu)))?|(?:estas|andas)\s+(?:vigilando|revisando|monitoreando|controlando)\s+algo|que\s+(?:revisiones|controles|chequeos)\s+(?:tenes|hay|estan)(?:\s+(?:programad[oa]s|activ[oa]s))?|que\s+tenes\s+programado(?:\s+en\s+la\s+(?:pc|compu))?|(?:tenes\s+)?revisiones\s+(?:programadas|activas))$/.test(t)) return { tipo: 'vigilancias' };
   if (/^(?:(?:que|cual\s+es\s+la|como\s+esta\s+la|a\s+cuanto\s+esta\s+la)\s+)?(?:temperatura|temp)\s+(?:tiene\s+|hay\s+en\s+|de\s+|del\s+)?(?:la\s+|el\s+)?(?:pc|procesador|cpu|compu)$/.test(t)
     || /^(?:esta|se\s+esta)\s+(?:calentando|caliente)\s+(?:la\s+|el\s+)?(?:pc|compu|procesador)$|^a\s+cuanto\s+esta\s+el\s+procesador$/.test(t)) return { tipo: 'accion', accion: 'estado', explicacion: 'temperatura' };
+  if (/^(?:(?:que|cuales)\s+(?:cursos|materias|documentos|apuntes|libros|archivos|pdfs?)\s+(?:tenes|hay|tengo)(?:\s+(?:en\s+(?:la\s+)?biblioteca|cargad[oa]s|guardad[oa]s|en\s+la\s+(?:pc|compu)))?|que\s+(?:tenes|hay)\s+en\s+(?:la\s+)?biblioteca|mostrame\s+(?:la\s+)?biblioteca|(?:como\s+esta\s+)?(?:la\s+)?biblioteca)$/.test(t)) return { tipo: 'biblioteca' };
   if (/^como\s+(?:vino|estuvo|anduvo)\s+(?:el\s+)?(?:internet|wifi|wi-fi|la\s+conexion)(?:\s+(?:hoy|en\s+el\s+dia))?$/.test(t)) return { tipo: 'historial' };
   // Comando literal: "ejecutá: du -sh ~/Descargas"
   if ((x = /^(?:ejecuta|ejecutar|corre|correr|tira)(?:\s+en\s+la\s+(?:pc|compu))?\s*:\s*([\s\S]+)$/i.exec(original.normalize('NFD').replace(/[̀-ͯ]/g, '')))) {
@@ -164,6 +165,7 @@ export async function atender(usuario, c, mensajeLetiId, pedido) {
     return { estado: 'listo', texto: actuales.length ? `Reviso:\n${actuales.map((v) => `- ${NOMBRE_VIGILAR[v.acciones[0]]}, ${cadaTexto(v.cadaMinutos)}`).join('\n')}\n\nAdemás, una vez por día, el estado general de la PC.` : 'Solo la revisión diaria de la PC. Pedime, por ejemplo, "cada hora revisá la velocidad del wifi".' };
   }
   if (pedido.tipo === 'historial') return { estado: 'listo', texto: await historialVelocidad(usuario) };
+  if (pedido.tipo === 'biblioteca') return { estado: 'listo', texto: await textoBiblioteca() };
   if (pedido.tipo === 'pendientes') return { estado: 'listo', texto: await textoPendientes(usuario) };
   if (pedido.tipo === 'registro') return { estado: 'listo', texto: await textoRegistro(usuario) };
   if (pedido.tipo === 'proponer') return proponer(usuario, c, mensajeLetiId, pedido.pedido, pedido.conContexto);
@@ -545,4 +547,18 @@ async function textoRegistro(usuario) {
   if (!r.length) return 'Todavía no hice nada en la PC.';
   const h = (d) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(d));
   return `Lo último que hice en la PC:\n${r.map((t) => `- ${h(t.cuando)} · ${t.accion === 'comando' ? `\`${t.comando}\`` : t.nombre} · ${t.modo}${t.estado === 'error' || (t.codigo && t.codigo !== 0) ? ' · con error' : ''}`).join('\n')}\n\nEl registro completo está en la Agenda.`;
+}
+
+/** "¿Qué cursos tenés en la biblioteca?": lo que la PC informa en cada consulta (sin contenido, solo nombres). */
+async function textoBiblioteca() {
+  const n = (await db.plataforma.nodosIA.list({}, { limit: 1 }))[0];
+  const b = n?.info?.biblioteca;
+  if (!b) return 'Todavía no sé qué hay en la biblioteca: la PC no me lo informó. Fijate que esté encendida.';
+  if (!b.documentos) return 'La biblioteca está vacía. Copiá tus PDF en \\\\10.10.10.1\\compartido\\Biblioteca\\<Materia> o adjuntámelos acá con el 📎.';
+  const l = [`Tengo **${b.documentos}** documento${b.documentos === 1 ? '' : 's'} en ${b.materias.length} materia${b.materias.length === 1 ? '' : 's'}:`,
+    ...b.materias.map((m) => `- ${m.nombre}: ${m.documentos}`)];
+  if (b.indexando) l.push('\n(Estoy leyendo archivos nuevos en este momento.)');
+  if (b.conError) l.push(`\n${b.conError} no los pude leer (por ejemplo, PDF escaneados).`);
+  l.push('\nLos de la carpeta compartida están en el HDD; los que me adjuntás acá los guardo en el SSD, en "Del chat".');
+  return l.join('\n');
 }

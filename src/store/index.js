@@ -115,7 +115,7 @@ export async function iniciarStore() {
     db.plataforma.diagnosticos = repoMemoria({ defaults: { organizacionId: null, moneda: 'ARS', datos: {}, resultados: {}, notas: '' } });
     db.plataforma.nodosIA = repoMemoria({ unique: ['codigo'], defaults: { nombre: 'PC de IA', activo: true, claveHash: '', claveCreada: null, horaInicio: 6, horaFin: 20, cadaMinutos: 10, ultimoLatido: null, info: {}, ultimaEscucha: null, leti: {} } });
     db.plataforma.trabajosIA = repoMemoria({ defaults: { organizacionId: null, entrada: {}, ref: {}, estado: 'pendiente', intentos: 0, tomadoEn: null, terminadoEn: null, resultado: '', error: '' } });
-    db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null, lista: null } });
+    db.plataforma.letiConversaciones = repoMemoria({ defaults: { titulo: 'Conversación nueva', ultimaActividad: null, lista: null, documento: null } });
     db.plataforma.letiMensajes = repoMemoria({ defaults: { texto: '', estado: 'listo', trabajoId: '', accion: '', fuentes: [], error: '', segundos: null, pcTareaId: '', avance: '' } });
     db.plataforma.pcTareas = repoMemoria({ defaults: { conversacionId: null, mensajeId: null, comando: '', explicacion: '', estado: 'en_cola', origen: 'leti', resultado: null, error: '', aprobadaEn: null, trabajoId: '' } });
     db.plataforma.pcPermisos = repoMemoria({ defaults: { explicacion: '' } });

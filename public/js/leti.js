@@ -28,6 +28,11 @@ const enviar = el('button', { type: 'submit', class: 'chico' }, 'Enviar');
 
 // Dictado por voz: lo hace el navegador (Chrome, Edge y Android). En los que no lo tienen, el botón no aparece.
 const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Adjuntar un documento: la PC lo guarda en su biblioteca y Leti lo usa para responder.
+const EXT_ADJUNTO = '.pdf,.docx,.doc,.odt,.pptx,.xlsx,.csv,.txt,.md';
+const elegirArchivo = el('input', { type: 'file', accept: EXT_ADJUNTO, class: 'oculto-visual', 'aria-hidden': 'true', tabindex: '-1' });
+elegirArchivo.style.display = 'none';
+const adjuntar = el('button', { type: 'button', class: 'secundario chico', title: 'Adjuntar un PDF, Word, Excel o texto para que Leti lo lea', 'aria-label': 'Adjuntar documento' }, '📎');
 const microfono = Reconocimiento ? el('button', { type: 'button', class: 'secundario chico leti-mic', 'aria-pressed': 'false', title: 'Dictar por voz' }, 'Dictar') : null;
 let escuchando = null;
 function frenarDictado() { try { escuchando?.stop(); } catch { /* ya estaba frenado */ } }
@@ -97,14 +102,14 @@ let leerSolo = false;
 try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
 const leidos = new Set();
 
-const formulario = el('form', { class: 'leti-escribir' }, entrada, microfono, enviar);
+const formulario = el('form', { class: 'leti-escribir' }, adjuntar, elegirArchivo, entrada, microfono, enviar);
 const panelConv = el('aside', { class: 'leti-lateral', id: 'leti-lateral' });
 const verConv = el('button', { type: 'button', class: 'secundario chico solo-movil', 'aria-controls': 'leti-lateral', 'aria-expanded': 'false' }, 'Conversaciones');
 
 function dibujarEstado() {
   const l = estado.leti;
   chip.className = `semaforo ${l.estado === 'disponible' ? 'verde' : l.estado === 'no_disponible' ? 'rojo' : ''}`;
-  chip.textContent = l.estado === 'disponible' ? `Leti está disponible${estado.modelo ? ` · ${estado.modelo}` : ''}` : l.texto;
+  chip.textContent = l.estado === 'disponible' ? 'Disponible' : l.texto;
 }
 
 function dibujarLista() {
@@ -181,6 +186,7 @@ function dibujarHilo() {
   const algoEnCurso = msgs.some((m) => m.estado === 'pendiente');
   entrada.disabled = esperando;
   enviar.disabled = esperando;
+  adjuntar.disabled = esperando;
   clearTimeout(sondeo);
   if (algoEnCurso) sondeo = setTimeout(refrescar, esperando ? 2000 : 4000);
   else if (!tactil) entrada.focus();
@@ -227,6 +233,26 @@ formulario.addEventListener('submit', (ev) => {
     history.replaceState(null, '', '/leti');
     dibujarHilo();
     if (actual.mensajes.at(-1)?.accion === 'recuerdo') api('GET', '/plataforma/leti').then((e) => { estado.recuerdos = e.recuerdos; dibujarAprendido(); }).catch(() => {});
+  });
+});
+
+adjuntar.addEventListener('click', () => elegirArchivo.click());
+elegirArchivo.addEventListener('change', () => {
+  const archivo = elegirArchivo.files?.[0];
+  elegirArchivo.value = '';
+  if (!archivo) return;
+  if (archivo.size > 10 * 1024 * 1024) { aviso('El archivo es muy grande: el máximo es 10 MB.', 'error'); return; }
+  conBoton(adjuntar, async () => {
+    const contenido = await new Promise((ok, mal) => {
+      const lector = new FileReader();
+      lector.onload = () => ok(String(lector.result));
+      lector.onerror = () => mal(new Error('No pude leer el archivo.'));
+      lector.readAsDataURL(archivo);
+    });
+    actual = await api('POST', '/plataforma/leti/archivo', { conversacionId: actual?.conversacion?._id, nombre: archivo.name, contenido });
+    if (!estado.conversaciones.some((c) => c._id === actual.conversacion._id)) estado.conversaciones.unshift(actual.conversacion);
+    history.replaceState(null, '', '/leti');
+    dibujarHilo();
   });
 });
 

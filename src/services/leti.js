@@ -303,6 +303,8 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
       biblioteca: limpiarBiblioteca(biblioteca),
       pregunta: pregunta.slice(0, 500),
+      // Si en esta charla adjuntó un documento, la PC busca primero ahí.
+      ...(c.documento?.archivo ? { documento: c.documento.archivo } : {}),
     },
     ref: { mensajeId: String(respuesta._id), conversacionId: String(c._id), ...(desde ? { desde } : {}) },
   });
@@ -330,6 +332,55 @@ export async function enviar(usuario, body = {}) {
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
   return conversacion(usuario, c._id);
 }
+
+// ---------- Documentos adjuntos ----------
+const EXTENSIONES_DOC = ['pdf', 'docx', 'doc', 'odt', 'pptx', 'xlsx', 'csv', 'txt', 'md'];
+const MAX_DOC = 10 * 1024 * 1024;
+
+/**
+ * Un archivo adjunto en el chat: viaja a la PC, que lo guarda en su biblioteca (en el SSD) y lo indexa.
+ * El contenido no queda en LeadFlow: solo el nombre. Desde ese momento, Leti responde primero desde ese documento.
+ */
+export async function adjuntar(usuario, body = {}) {
+  const nombre = String(body.nombre || '').replace(/[\\/]/g, '_').trim().slice(0, 120);
+  const ext = (/\.([a-z0-9]+)$/i.exec(nombre)?.[1] || '').toLowerCase();
+  if (!EXTENSIONES_DOC.includes(ext)) throw badRequest(`Puedo leer ${EXTENSIONES_DOC.map((e) => e.toUpperCase()).join(', ')}.`);
+  const contenido = String(body.contenido || '').replace(/^data:[^,]*,/, '');
+  if (!contenido || !/^[A-Za-z0-9+/=\s]+$/.test(contenido)) throw badRequest('El archivo no es válido.');
+  const bytes = Buffer.from(contenido, 'base64');
+  if (!bytes.length) throw badRequest('El archivo está vacío.');
+  if (bytes.length > MAX_DOC) throw badRequest('El archivo es muy grande (máximo 10 MB).');
+  if (ext === 'pdf' && bytes.subarray(0, 5).toString() !== '%PDF-') throw badRequest('El archivo no es un PDF.');
+  await nodoConfigurado();
+  let c;
+  if (body.conversacionId) c = await propia(usuario, body.conversacionId);
+  else c = await db.plataforma.letiConversaciones.create({ usuarioId: usuario.id, titulo: `📎 ${nombre}`.slice(0, 60), ultimaActividad: new Date() });
+  const materia = String(body.materia || '').replace(/[\\/]/g, '_').trim().slice(0, 60);
+  await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: `📎 ${nombre}`, estado: 'listo' });
+  const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'documento', avance: 'Guardando y leyendo el archivo en la PC…' });
+  const t = await nodo.encolar({ tipo: nodo.TIPO_DOCUMENTO, entrada: { nombre, contenido, materia }, ref: { mensajeId: String(m._id), conversacionId: String(c._id) } });
+  await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(t._id) });
+  await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
+  return conversacion(usuario, c._id);
+}
+
+nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
+  const { mensajeId, conversacionId } = trabajo.ref || {};
+  const m = mensajeId && await db.plataforma.letiMensajes.get(mensajeId);
+  if (!m || m.estado !== 'pendiente') return;
+  let r;
+  try { r = JSON.parse(respuesta); } catch { r = { error: 'La PC devolvió algo que no entiendo.' }; }
+  const archivo = String(r.archivo || '').slice(0, 120);
+  if (!archivo) return db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto: `No pude guardar el archivo: ${String(r.error || 'error desconocido').slice(0, 200)}` });
+  const materia = String(r.materia || 'Del chat').slice(0, 60);
+  await db.plataforma.letiConversaciones.update(conversacionId, { documento: { archivo, materia }, ultimaActividad: new Date() });
+  const sinTexto = !Number(r.fragmentos);
+  const texto = sinTexto
+    ? `Guardé **${archivo}** en la biblioteca (${materia}), pero no encontré texto para leer${r.error ? `: ${String(r.error).slice(0, 150)}` : ''}. Si es un PDF escaneado (fotos de páginas), por ahora no lo puedo leer.`
+    : `Listo, leí **${archivo}**${Number(r.paginas) > 1 ? ` (${r.paginas} páginas)` : ''}. Lo guardé en la biblioteca, en "${materia}", así que también lo voy a tener en otras charlas. ¿Qué querés saber? Puedo resumirlo o buscarte algo puntual.`;
+  await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }] });
+});
+nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
 
 /** Vuelve a pedir la última respuesta que falló. */
 /**
