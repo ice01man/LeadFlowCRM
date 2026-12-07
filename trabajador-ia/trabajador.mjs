@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.12.1';
+const VERSION = '1.13.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -109,20 +109,60 @@ const ESTUDIO = {
   discoMin: Number(process.env.ESTUDIO_DISCO_MIN) || 10,                                // % libre mínimo del SSD
   esperaTrasChat: (Number(process.env.ESTUDIO_ESPERA_CHAT_MIN) || 3) * 60e3,           // después de hablar con Leti, espera un rato antes de seguir
 };
+/**
+ * Chat con Ollama recibiendo la respuesta de a pedacitos (stream). Así no hay un tope fijo de 5 minutos:
+ * mientras el modelo siga escribiendo, se espera; solo se corta si se queda callado.
+ * - primerToken: cuánto puede tardar en empezar (leer las instrucciones y los fragmentos lleva tiempo sin placa de video).
+ * - entreTokens: cuánto puede quedarse callado una vez que empezó.
+ * - total: tope de seguridad.
+ */
+async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens = 90e3, total = 20 * 60e3 } = {}) {
+  const control = new AbortController();
+  const cortar = (motivo) => control.abort(new Error(motivo));
+  let espera = setTimeout(() => cortar('El modelo tardó demasiado en empezar a responder (la PC puede estar muy ocupada).'), primerToken);
+  const tope = setTimeout(() => cortar('La respuesta superó el tiempo máximo.'), total);
+  const alAbortar = () => cortar('Se canceló.');
+  signal?.addEventListener('abort', alAbortar, { once: true });
+  try {
+    const r = await fetch(`${CONF.ollama}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...cuerpo, model: CONF.modelo, stream: true, keep_alive: -1 }),
+      signal: control.signal,
+    });
+    if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
+    let texto = '';
+    let resto = '';
+    const decod = new TextDecoder();
+    for await (const pedazo of r.body) {
+      resto += decod.decode(pedazo, { stream: true });
+      const lineas = resto.split('\n');
+      resto = lineas.pop();
+      for (const l of lineas) {
+        if (!l.trim()) continue;
+        const j = JSON.parse(l);
+        if (j.error) throw new Error(`Ollama: ${j.error}`);
+        texto += j.message?.content || '';
+      }
+      clearTimeout(espera);
+      espera = setTimeout(() => cortar('El modelo dejó de responder a mitad de camino.'), entreTokens);
+    }
+    if (resto.trim()) { const j = JSON.parse(resto); texto += j.message?.content || ''; }
+    return texto;
+  } catch (e) {
+    if (control.signal.aborted && control.signal.reason instanceof Error) throw control.signal.reason;
+    throw e;
+  } finally {
+    clearTimeout(espera); clearTimeout(tope);
+    signal?.removeEventListener('abort', alAbortar);
+  }
+}
+
 async function pensar({ sistema, texto, maxTokens = 400, signal }) {
-  const r = await fetch(`${CONF.ollama}/api/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: CONF.modelo, stream: false, keep_alive: -1,
-      messages: [{ role: 'system', content: sistema }, { role: 'user', content: texto }],
-      options: { temperature: 0.2, num_predict: maxTokens, num_ctx: 4096 },
-    }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10 * 60e3)]) : AbortSignal.timeout(10 * 60e3),
-  });
-  if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
-  const j = await r.json();
-  return String(j.message?.content || '');
+  return chatOllama({
+    messages: [{ role: 'system', content: sistema }, { role: 'user', content: texto }],
+    options: { temperature: 0.2, num_predict: maxTokens, num_ctx: 4096 },
+  }, { signal });
 }
 const estudio = crearEstudio({ archivoDb: BIBLIOTECA_DB, pensar, log, estadoArchivo: path.join(carpeta, 'estudio.estado') });
 let estudiando = null;           // AbortController del paso en curso
@@ -187,23 +227,13 @@ async function ollamaDisponible() {
   }
 }
 
-/** Le pide a Ollama la respuesta. Sin placa de video puede tardar: se espera hasta 5 minutos. */
+/** Le pide a Ollama la respuesta. Sin placa de video puede tardar: se espera mientras siga escribiendo. */
 async function redactar({ sistema, usuario, maxTokens }) {
-  const r = await fetch(`${CONF.ollama}/api/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: CONF.modelo,
-      stream: false,
-      keep_alive: -1, // el modelo queda cargado: no se relee del disco en cada mensaje
-      messages: [{ role: 'system', content: sistema || '' }, { role: 'user', content: usuario || '' }],
-      options: { temperature: 0.4, num_predict: Math.min(Number(maxTokens) || 400, 1500) },
-    }),
-    signal: AbortSignal.timeout(5 * 60e3),
+  const contenido = await chatOllama({
+    messages: [{ role: 'system', content: sistema || '' }, { role: 'user', content: usuario || '' }],
+    options: { temperature: 0.4, num_predict: Math.min(Number(maxTokens) || 400, 1500) },
   });
-  if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
-  const j = await r.json();
-  return String(j.message?.content || '')
+  return String(contenido || '')
     .replace(/<think>[\s\S]*?<\/think>/g, '') // algunos modelos "piensan en voz alta"
     .trim()
     .replace(/^["“](.*)["”]$/s, '$1')
@@ -252,22 +282,12 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
       instrucciones += `\n\nNo encontraste nada sobre esto en la biblioteca de ${modoBiblio}: decilo al principio y respondé con lo que sabés en general.`;
     }
   }
-  const r = await fetch(`${CONF.ollama}/api/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: CONF.modelo,
-      stream: false,
-      keep_alive: -1, // el modelo queda cargado: no se relee del disco en cada mensaje
-      messages: [{ role: 'system', content: instrucciones }, ...historial],
-      ...(formato ? { format: formato } : {}),
-      options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
-    }),
-    signal: AbortSignal.timeout(5 * 60e3),
+  const contenido = await chatOllama({
+    messages: [{ role: 'system', content: instrucciones }, ...historial],
+    ...(formato ? { format: formato } : {}),
+    options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
   });
-  if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
-  const j = await r.json();
-  return { texto: String(j.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim(), fuentes };
+  return { texto: String(contenido || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim(), fuentes };
 }
 
 /**

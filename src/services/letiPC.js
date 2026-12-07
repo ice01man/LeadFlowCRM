@@ -66,16 +66,23 @@ export function revisarComando(c) {
 
 // ---------- Interpretación ----------
 
-const PC = String.raw`(?:la\s+)?(?:pc|compu|computadora|maquina|ubuntu)`;
+const PC = String.raw`(?:la\s+|el\s+)?(?:pc|compu|computadora|maquina|ubuntu|equipo)`;
+/** ¿Cuántas medidas de la PC nombra? (CPU, RAM, disco, temperatura): "¿cómo está el % de CPU, RAM y SSD? ¿qué temperatura tiene?" */
+function cuentaMedidas(t) {
+  if (t.length > 160 || /\b(?:cada|todas\s+las|todos\s+los|deja|para|frena|que\s+es|diferencia|explica(?:me)?|sirve|conviene|comprar)\b/.test(t)) return 0;
+  return [/\b(?:cpu|procesador)\b/, /\b(?:ram|memoria)\b/, /\b(?:ssd|hdd|disco|discos)\b/, /\b(?:temperatura|temp)\b/].filter((re) => re.test(t)).length;
+}
+
 /** "el estado de la PC", "cuál es el estado de la compu", "cuánta RAM está usando la PC", "uso de CPU y memoria"… */
 export function esEstadoPC(t) {
   const pre = String.raw`(?:(?:cual\s+es|es|como\s+esta|decime|dame|pasame|mostrame|quiero\s+(?:ver|saber)|revisa(?:me)?|chequea(?:me)?|fijate|consulta(?:me)?)\s+)?`;
   return new RegExp(String.raw`^${pre}(?:el\s+|un\s+)?(?:estado|resumen|informe|reporte|diagnostico)\s+(?:general\s+)?(?:de|del)\s+(?:sistema\s+de\s+)?${PC}(?:\s+(?:ahora|hoy))?$`).test(t)
+    || cuentaMedidas(t) >= 2
     || /^(?:(?:cuanta|cuanto|que)\s+(?:ram|memoria|cpu|procesador|disco)\s+(?:esta\s+usando|usa|tiene|consume|hay\s+libre|queda|libre)(?:\s+(?:la\s+)?(?:pc|compu))?|(?:el\s+)?(?:uso|consumo)\s+de\s+(?:la\s+)?(?:cpu|ram|memoria|procesador)(?:\s+y\s+(?:la\s+)?(?:cpu|ram|memoria|procesador|disco))?(?:\s+de\s+la\s+(?:pc|compu))?|como\s+(?:esta|anda)\s+(?:la\s+)?(?:ram|memoria|cpu))$/.test(t);
 }
 
 export function interpretar(textoOriginal = '') {
-  const original = String(textoOriginal).trim().replace(/^(?:(?:lett?[iyí]|bett?[iyí]|edd?[iyí]|hola|che|dale|bueno)[\s,.:;!]+)+/i, '').trim();
+  const original = String(textoOriginal).trim().replace(/^(?:(?:lett?[iyí]|bett?[iyí]|edd?[iyí]|hola|che|dale|bueno|buen(?:os|as)?\s+(?:d[ií]as?|tardes|noches)|buenas)[\s,.:;!]+)+/i, '').trim();
   const t = sinAcentos(original).replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
   if (!t || t.length > 600) return null;
   let x;

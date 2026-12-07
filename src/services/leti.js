@@ -406,13 +406,12 @@ nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
 /** ¿La respuesta del modelo dice que hizo una acción de agenda? (las de verdad las hace el código, no el chat) */
 /** La respuesta trae datos de la PC (CPU, RAM, disco con números) que el modelo no pudo haber medido. */
 export function inventaPC(texto) {
-  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const datos = [
-    /\d+(?:[.,]\d+)?\s*%[^\n]{0,30}\b(?:cpu|procesador)\b|\b(?:cpu|procesador)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*%/,
-    /\d+(?:[.,]\d+)?\s*gb[^\n]{0,30}\b(?:ram|memoria)\b|\b(?:ram|memoria)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*gb/,
-    /\d+(?:[.,]\d+)?\s*(?:tb|gb)[^\n]{0,30}\b(?:disco|ssd|hdd)\b|\b(?:disco|ssd|hdd)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*(?:tb|gb)/,
-  ].filter((re) => re.test(t)).length;
-  return datos >= 2 && /\b(?:pc|compu|computadora|sistema|maquina)\b/.test(t);
+  const t = String(texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const num = String.raw`\d+(?:[.,]\d+)?\s*(?:%|gb|tb|mb|°\s*c|grados)`;
+  const cerca = (palabras) => new RegExp(String.raw`${num}[^\n]{0,30}\b(?:${palabras})\b|\b(?:${palabras})\b[^\n]{0,30}${num}`);
+  const datos = [cerca('cpu|procesador'), cerca('ram|memoria'), cerca('ssd|sdd|hdd|disco|discos|almacenamiento'), cerca('temperatura|temp')]
+    .filter((re) => re.test(t)).length;
+  return datos >= 2 && /\b(?:pc|compu|computadora|sistema|maquina|equipo)\b/.test(t);
 }
 
 export function fingeAccion(texto) {
