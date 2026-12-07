@@ -63,6 +63,12 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     const items = diagnostico.acciones(respuesta);
     const texto = `**Diagnóstico comercial de ${d.nombre}**\n\n**Los números**\n${d.numeros}\n\n${respuesta}${items.length ? '\n\nElegí qué hacer con cada acción:' : ''}`;
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', avance: '', texto, segundos, fuentes, propuestas: items.length ? { organizacionId: d.organizacionId, nombre: d.nombre, items } : null });
+  } else if (inventaPC(respuesta)) {
+    // El modelo contestó con números de la PC que no midió: en su lugar se hace la revisión real.
+    const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
+    const r = c && await letiPC.atender({ id: c.usuarioId }, c, id, { tipo: 'accion', accion: 'estado' }).catch(() => null);
+    if (r) await db.plataforma.letiMensajes.update(id, { texto: r.texto, estado: r.estado, pcTareaId: r.pcTareaId || '', accion: r.accion || 'pc', segundos });
+    else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No tengo esos datos a mano. Decime "estado de la PC" y la reviso de verdad.' });
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
@@ -398,6 +404,17 @@ nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
 nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
 
 /** ¿La respuesta del modelo dice que hizo una acción de agenda? (las de verdad las hace el código, no el chat) */
+/** La respuesta trae datos de la PC (CPU, RAM, disco con números) que el modelo no pudo haber medido. */
+export function inventaPC(texto) {
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const datos = [
+    /\d+(?:[.,]\d+)?\s*%[^\n]{0,30}\b(?:cpu|procesador)\b|\b(?:cpu|procesador)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*%/,
+    /\d+(?:[.,]\d+)?\s*gb[^\n]{0,30}\b(?:ram|memoria)\b|\b(?:ram|memoria)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*gb/,
+    /\d+(?:[.,]\d+)?\s*(?:tb|gb)[^\n]{0,30}\b(?:disco|ssd|hdd)\b|\b(?:disco|ssd|hdd)\b[^\n]{0,30}\d+(?:[.,]\d+)?\s*(?:tb|gb)/,
+  ].filter((re) => re.test(t)).length;
+  return datos >= 2 && /\b(?:pc|compu|computadora|sistema|maquina)\b/.test(t);
+}
+
 export function fingeAccion(texto) {
   return /^\s*(?:\*\*)?(?:agendad[oa]s?\s*:|listo[,:!.]?\s+(?:ya\s+)?(?:lo\s+|la\s+|te\s+lo\s+)?(?:agend|anot|program|configur|marqu|mov|cancel|borr)|marqu[eé]\s+como\s+hecha|pas[eé]\s+"[^"]+"\s+para|saqu[eé]\s+"[^"]+"\s+de\s+la\s+agenda|ya\s+(?:lo\s+|la\s+)?(?:agend|anot)[eé])/i.test(String(texto || ''));
 }

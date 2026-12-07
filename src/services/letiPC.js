@@ -67,6 +67,13 @@ export function revisarComando(c) {
 // ---------- Interpretación ----------
 
 const PC = String.raw`(?:la\s+)?(?:pc|compu|computadora|maquina|ubuntu)`;
+/** "el estado de la PC", "cuál es el estado de la compu", "cuánta RAM está usando la PC", "uso de CPU y memoria"… */
+export function esEstadoPC(t) {
+  const pre = String.raw`(?:(?:cual\s+es|es|como\s+esta|decime|dame|pasame|mostrame|quiero\s+(?:ver|saber)|revisa(?:me)?|chequea(?:me)?|fijate|consulta(?:me)?)\s+)?`;
+  return new RegExp(String.raw`^${pre}(?:el\s+|un\s+)?(?:estado|resumen|informe|reporte|diagnostico)\s+(?:general\s+)?(?:de|del)\s+(?:sistema\s+de\s+)?${PC}(?:\s+(?:ahora|hoy))?$`).test(t)
+    || /^(?:(?:cuanta|cuanto|que)\s+(?:ram|memoria|cpu|procesador|disco)\s+(?:esta\s+usando|usa|tiene|consume|hay\s+libre|queda|libre)(?:\s+(?:la\s+)?(?:pc|compu))?|(?:el\s+)?(?:uso|consumo)\s+de\s+(?:la\s+)?(?:cpu|ram|memoria|procesador)(?:\s+y\s+(?:la\s+)?(?:cpu|ram|memoria|procesador|disco))?(?:\s+de\s+la\s+(?:pc|compu))?|como\s+(?:esta|anda)\s+(?:la\s+)?(?:ram|memoria|cpu))$/.test(t);
+}
+
 export function interpretar(textoOriginal = '') {
   const original = String(textoOriginal).trim().replace(/^(?:(?:lett?[iyí]|bett?[iyí]|edd?[iyí]|hola|che|dale|bueno)[\s,.:;!]+)+/i, '').trim();
   const t = sinAcentos(original).replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
@@ -104,6 +111,7 @@ export function interpretar(textoOriginal = '') {
     const i = original.indexOf(':');
     return { tipo: 'comando', comando: original.slice(i + 1).trim() };
   }
+  if (esEstadoPC(t)) return { tipo: 'accion', accion: 'estado' };
   if (new RegExp(String.raw`^(?:como\s+(?:esta|anda|va|viene)\s+${PC}|revisa(?:me)?\s+${PC}|estado\s+de\s+${PC}|(?:por\s+que\s+)?(?:esta|anda)\s+lenta\s+${PC}|${PC}\s+(?:esta|anda)\s+lenta|chequea\s+${PC}|diagnostico\s+de\s+${PC})$`).test(t)) return { tipo: 'accion', accion: 'estado' };
   if (/^(?:como\s+(?:esta|anda|estan|andan)\s+(?:el\s+disco|los\s+discos|el\s+ssd)|cuanto\s+espacio\s+(?:queda|hay|tengo|libre)|salud\s+de\s+los\s+discos|revisa\s+(?:el\s+disco|los\s+discos))(?:\s+de\s+la\s+pc)?$/.test(t)) return { tipo: 'accion', accion: 'disco' };
   if (/^(?:medi(?:me)?|mide|proba|hace(?:me)?\s+un)\s+(?:la\s+)?(?:velocidad(?:\s+de\s+internet)?|internet|speed\s*test|test\s+de\s+velocidad)$|^(?:como\s+(?:esta|anda|va)\s+(?:el\s+)?(?:internet|wifi|wi-fi)|velocidad\s+de\s+internet|speed\s*test|que\s+velocidad\s+(?:tengo|tiene\s+internet))$/.test(t)) return { tipo: 'accion', accion: 'velocidad' };

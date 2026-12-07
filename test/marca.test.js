@@ -35,7 +35,7 @@ test('las páginas llevan el nombre, el favicon y el logo de la marca', async ()
   }
   assert.match(await (await fetch(raiz + '/')).text(), /revoluxia-logo\.png/);
   // las pantallas internas dibujan la barra con el isotipo desde ui.js
-  assert.match(await (await fetch(raiz + '/js/ui.js')).text(), /revoluxia-isotipo\.png/);
+  assert.match(await (await fetch(raiz + '/js/ui.js')).text(), /revoluxia-isotipo(-claro)?\.png/);
 });
 
 test('el token lo emite LeadFlow de Revoluxia: uno firmado sin ese emisor se rechaza', async () => {

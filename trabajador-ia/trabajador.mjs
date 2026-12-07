@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.12.0';
+const VERSION = '1.12.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -230,7 +230,11 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
       if (!encontrados.length && modoBiblio !== 'no') encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio);
     } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
     // Sus apuntes de estudio (resúmenes y conceptos que escribió al leer la biblioteca)
-    const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 });
+    // Con tope: cada apunte se corta y el total no pasa de ~1.500 caracteres (más texto = respuesta más lenta en la PC)
+    let restante = 1500;
+    const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 })
+      .map((a) => ({ ...a, texto: a.texto.length > 600 ? `${a.texto.slice(0, 600).replace(/\s+\S*$/, '')}…` : a.texto }))
+      .filter((a) => { if (restante <= 0) return false; restante -= a.texto.length; return true; });
     if (apuntes.length) {
       instrucciones += `\n\nTus apuntes de estudio (los escribiste vos al leer estos documentos; usalos para entender el tema y citá el documento así: [archivo]):\n${
         apuntes.map((a) => `- ${a.archivo} (${a.materia}): ${a.texto}`).join('\n')}`;

@@ -61,6 +61,17 @@ test('crear un vertical sin datos suficientes o con código inválido falla', as
   assert.equal((await s.api('POST', '/verticales', { token: sup, body: { codigo: 'vacio', nombre: 'Vacío' } })).status, 400);
 });
 
+test('sin código, la plantilla toma uno a partir del nombre y no repite nombres', async () => {
+  const r = await s.api('POST', '/verticales', { token: sup, body: { nombre: 'Gastronomía y Cafés', descripcion: 'Bares y restaurantes', basadoEn: 'vinos' } });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.codigo, 'gastronomia_y_cafes');
+  assert.equal(r.data.descripcion, 'Bares y restaurantes');
+  assert.equal((await s.api('POST', '/verticales', { token: sup, body: { nombre: 'gastronomía y cafés', basadoEn: 'vinos' } })).status, 409);
+  const ed = await s.api('PATCH', `/verticales/${r.data.codigo}`, { token: sup, body: { categoriasNegocio: ['Bar', 'Restaurante', 'Cafetería'] } });
+  assert.equal(ed.status, 200);
+  assert.deepEqual(ed.data.categoriasNegocio, ['Bar', 'Restaurante', 'Cafetería']);
+});
+
 // ---------- Organizaciones ----------
 
 test('el alta de organización exige un vertical existente y copia su configuración', async () => {
