@@ -6,7 +6,7 @@ import { TIPOS_MOVIMIENTO, NATURALEZAS, MONEDAS_FINANZAS } from '../models/Finan
 import { fechaOpcional } from '../crm/comun.js';
 import { badRequest, noEncontrado, texto, numero } from '../utils/errores.js';
 
-export const CATEGORIAS = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Salud', 'Educación', 'Suscripciones', 'Trabajo', 'Impuestos', 'Tarjetas', 'Ocio', 'Ingresos', 'Otros'];
+export const CATEGORIAS = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Salud', 'Educación', 'Familia', 'Suscripciones', 'Trabajo', 'Impuestos', 'Tarjetas', 'Ocio', 'Ingresos', 'Otros'];
 
 // Mes en hora de Argentina: "2026-12" va del 1/12 00:00 al 1/1 00:00 (UTC-3).
 const mesDe = (d) => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().slice(0, 7);

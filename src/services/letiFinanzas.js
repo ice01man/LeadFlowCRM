@@ -24,6 +24,8 @@ export function leerMonto(numero, multiplicador = '') {
 // Categoría por palabras del concepto (se puede cambiar después en la pantalla de Finanzas).
 const REGLAS = [
   ['Tarjetas', /\b(tarjeta|visa|mastercard|master|amex|american\s+express|resumen\s+de\s+la\s+tarjeta)\b/],
+  // Familia: lo que se gasta en las nenas (va antes que Comida, Educación u Ocio: "regalo para las nenas" es Familia)
+  ['Familia', /\b(cuota\s+alimentaria|alimentos\s+de\s+las\s+nenas|las\s+nenas|nenas|hijas|colegio|escuela|jardin|guarderia|utiles|uniforme|guardapolvo|juguetes?|cumple\s+de\s+las\s+nenas|actividades\s+de\s+las\s+nenas|pediatra)\b/],
   ['Comida', /\b(super|supermercado|almacen|verduleria|carniceria|panaderia|comida|delivery|rappi|pedidosya|restaurant|resto|cafe|chino|mercado)\b/],
   ['Transporte', /\b(nafta|combustible|sube|colectivo|tren|uber|cabify|didi|taxi|remis|peaje|estacionamiento|auto|seguro\s+del\s+auto)\b/],
   ['Servicios', /\b(luz|edenor|edesur|gas|agua|aysa|internet|telecentro|fibertel|celular|telefono|movistar|claro|personal|cable)\b/],
