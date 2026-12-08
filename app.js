@@ -36,7 +36,7 @@ export function crearApp() {
   const crudo = (req, _res, buf) => { if (req.path.startsWith('/api/whatsapp/webhook/')) req.rawBody = buf; };
   const jsonChico = express.json({ limit: '200kb', verify: crudo });
   const jsonGrande = express.json({ limit: '15mb' });
-  const grande = (p) => p.startsWith('/api/crm/importar') || p === '/api/plataforma/finanzas/resumenes' || p === '/api/whatsapp/catalogo' || p === '/api/plataforma/leti/archivo' || p.startsWith('/api/ia/trabajador/trabajos/') || p === '/api/ia/trabajador/escuchar';
+  const grande = (p) => p.startsWith('/api/crm/importar') || p === '/api/plataforma/finanzas/resumenes' || p.startsWith('/api/plataforma/finanzas/importar') || p === '/api/whatsapp/catalogo' || p === '/api/plataforma/leti/archivo' || p.startsWith('/api/ia/trabajador/trabajos/') || p === '/api/ia/trabajador/escuchar';
   app.use((req, res, next) => (grande(req.path) ? jsonGrande : jsonChico)(req, res, next));
 
   app.use('/api', api);

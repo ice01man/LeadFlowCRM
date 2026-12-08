@@ -6,7 +6,7 @@ import { TIPOS_MOVIMIENTO, NATURALEZAS, MONEDAS_FINANZAS } from '../models/Finan
 import { fechaOpcional } from '../crm/comun.js';
 import { badRequest, noEncontrado, texto, numero } from '../utils/errores.js';
 
-export const CATEGORIAS = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Salud', 'Educación', 'Familia', 'Suscripciones', 'Trabajo', 'Impuestos', 'Tarjetas', 'Ocio', 'Ingresos', 'Otros'];
+export const CATEGORIAS = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Salud', 'Educación', 'Familia', 'Préstamos', 'Suscripciones', 'Trabajo', 'Impuestos', 'Tarjetas', 'Ocio', 'Ingresos', 'Otros'];
 
 // Mes en hora de Argentina: "2026-12" va del 1/12 00:00 al 1/1 00:00 (UTC-3).
 const mesDe = (d) => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().slice(0, 7);
@@ -141,7 +141,9 @@ export async function movimientosDelMes(usuario, mes) {
  */
 export function calcularMes(movimientos, todosLosFijos, moneda = 'ARS', mes = null) {
   const mios = movimientos.filter((m) => (m.moneda || 'ARS') === moneda);
-  const enMoneda = todosLosFijos.filter((x) => vigenteEn(x, mes) && (x.moneda || 'ARS') === moneda);
+  // Un mes importado de tu planilla (Excel) es el registro completo de ese mes: los fijos no se suman solos
+  const importado = movimientos.some((m) => m.origen === 'excel');
+  const enMoneda = importado ? [] : todosLosFijos.filter((x) => vigenteEn(x, mes) && (x.moneda || 'ARS') === moneda);
   // Ingresos fijos (sueldo): cuentan solos; si ese mes cargaste el cobro con el mismo nombre, vale lo cobrado
   const cobrados = mios.filter((m) => m.tipo === 'ingreso');
   let ingresos = cobrados.reduce((a, m) => a + m.monto, 0);

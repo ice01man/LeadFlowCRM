@@ -331,6 +331,57 @@ function seccionTarjetas() {
     form, el('div', { class: 'acciones' }, aMano), lista);
 }
 
+// ---------- Historial desde Excel ----------
+const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+function seccionExcel() {
+  const archivo = el('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', required: true, 'aria-label': 'Planilla de Excel' });
+  const form = el('form', { class: 'fila-alta tarjeta-subir' }, archivo, el('span'), el('button', { type: 'submit', class: 'chico' }, 'Ver qué se carga'));
+  const zona = el('div', { class: 'vista-excel' });
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    conBoton(form.querySelector('button'), async () => {
+      const f = archivo.files[0];
+      if (!f) return;
+      if (f.size > 8 * 2 ** 20) { aviso('El archivo es muy grande (máximo 8 MB).', 'error'); return; }
+      const contenido = await leerArchivo(f);
+      const v = await api('POST', '/plataforma/finanzas/importar/vista', { archivo: contenido });
+      poner(vaciar(zona), vistaExcel(v, contenido));
+    });
+  });
+  return el('section', { class: 'seccion' }, el('h2', {}, 'Importar historial (Excel)'),
+    el('p', { class: 'sub' }, 'Subí tu planilla con una hoja por mes ("Diciembre 2025", "Enero 2026"…) y una tabla de gastos (Caso o Concepto, y Valor o Monto). El sueldo y lo que entró se toman de arriba de la tabla. Antes de cargar te muestro qué leí. Un mes importado queda como registro completo: ahí no se suman solos tus fijos. Si importás de nuevo un mes, se reemplaza.'),
+    form, zona);
+}
+
+function vistaExcel(v, contenido) {
+  const tildes = v.meses.map((m) => el('input', { type: 'checkbox', checked: m.sugerido, value: m.mes, 'aria-label': `Importar ${nombreMes(m.mes)}` }));
+  const filasMeses = v.meses.map((m, i) => el('tr', {},
+    el('td', {}, tildes[i]),
+    el('td', {}, nombreMes(m.mes).replace(/^./, (c) => c.toUpperCase()), m.yaImportado ? el('span', { class: 'etiqueta' }, 'ya importado: se reemplaza') : null, !m.sugerido ? el('span', { class: 'suave chico-texto' }, ' (mes en curso)') : null),
+    el('td', { class: 'num texto-ganado' }, `+ ${plata(m.ingresos)}`),
+    el('td', { class: 'num' }, `− ${plata(m.gastos)}`),
+    el('td', { class: 'num suave' }, `${m.filas} gastos`)));
+  const selects = v.conceptos.map((c) => el('select', { 'aria-label': `Categoría de ${c.concepto}`, 'data-concepto': normalizar(c.concepto) }, v.categorias.map((x) => el('option', { value: x, selected: x === c.categoria }, x))));
+  const filasConceptos = v.conceptos.map((c, i) => el('tr', {}, el('td', {}, c.concepto), el('td', { class: 'num suave' }, `${c.meses} ${c.meses === 1 ? 'mes' : 'meses'}`), el('td', { class: 'col-categoria' }, selects[i])));
+  const boton = el('button', { type: 'button' }, 'Importar los meses tildados');
+  boton.addEventListener('click', () => conBoton(boton, async () => {
+    const meses = tildes.filter((t) => t.checked).map((t) => t.value);
+    if (!meses.length) { aviso('Tildá al menos un mes.', 'error'); return; }
+    const categorias = Object.fromEntries(selects.map((x) => [x.dataset.concepto, x.value]));
+    const r = await api('POST', '/plataforma/finanzas/importar', { archivo: contenido, meses, categorias });
+    aviso(`Listo: ${r.meses} ${r.meses === 1 ? 'mes' : 'meses'} importados (${r.movimientos} movimientos${r.reemplazados ? `, reemplacé ${r.reemplazados} de antes` : ''}).`);
+    await cargar();
+  }));
+  return el('div', {},
+    el('h3', {}, 'Meses que encontré'),
+    el('div', { class: 'tabla-scroll' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, ''), el('th', {}, 'Mes'), el('th', { class: 'num' }, 'Entró'), el('th', { class: 'num' }, 'Gastos'), el('th', {}, ''))), el('tbody', {}, filasMeses))),
+    el('h3', {}, 'Categoría de cada gasto'),
+    el('p', { class: 'sub' }, 'Te propongo una; cambiala si no va. Se aplica a todos los meses.'),
+    el('div', { class: 'tabla-scroll' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Concepto'), el('th', { class: 'num' }, 'Aparece en'), el('th', {}, 'Categoría'))), el('tbody', {}, filasConceptos))),
+    el('div', { class: 'acciones' }, boton));
+}
+
 function dibujar() {
   const anterior = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Mes anterior' }, '‹');
   const siguiente = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Mes siguiente', disabled: mes >= hoyMes() }, '›');
@@ -349,7 +400,8 @@ function dibujar() {
       el('section', { class: 'seccion' }, el('h2', {}, 'En qué se va la plata'), categorias()),
       seccionFijos()),
     seccionTarjetas(),
-    seccionMovimientos());
+    seccionMovimientos(),
+    seccionExcel());
 }
 
 await cargar();

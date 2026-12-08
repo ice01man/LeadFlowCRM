@@ -15,7 +15,7 @@ const movimientoSchema = new Schema({
   concepto: { type: String, required: true, trim: true },
   monto: { type: Number, required: true },
   moneda: { type: String, enum: MONEDAS_FINANZAS, default: 'ARS' },
-  origen: { type: String, default: 'manual' },                       // manual | leti
+  origen: { type: String, default: 'manual' },                       // manual | leti | tarjeta | excel (historial importado)
 }, { timestamps: true });
 
 movimientoSchema.index({ usuarioId: 1, fecha: -1 });

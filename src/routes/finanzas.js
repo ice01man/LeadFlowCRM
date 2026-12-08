@@ -1,6 +1,7 @@
 // Finanzas propias del consultor (superadmin): /api/plataforma/finanzas/...
 import * as finanzas from '../services/finanzas.js';
 import * as resumenes from '../services/finanzasTarjeta.js';
+import * as excel from '../services/finanzasExcel.js';
 
 export function montarFinanzas(plataforma) {
   plataforma.get('/finanzas', async (req, res) => res.json(await finanzas.resumen(req.usuario, req.query.mes || finanzas.mesActual())));
@@ -10,6 +11,9 @@ export function montarFinanzas(plataforma) {
   plataforma.post('/finanzas/fijos', async (req, res) => res.status(201).json(await finanzas.crearFijo(req.usuario, req.body || {})));
   plataforma.put('/finanzas/fijos/:id', async (req, res) => res.json(await finanzas.actualizarFijo(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/finanzas/fijos/:id', async (req, res) => res.json(await finanzas.borrarFijo(req.usuario, req.params.id)));
+  // Historial desde una planilla de Excel: primero la vista previa, después la importación
+  plataforma.post('/finanzas/importar/vista', async (req, res) => res.json(await excel.vistaPrevia(req.usuario, req.body || {})));
+  plataforma.post('/finanzas/importar', async (req, res) => res.json(await excel.importar(req.usuario, req.body || {})));
   // Resúmenes de tarjeta
   plataforma.get('/finanzas/resumenes', async (req, res) => res.json(await resumenes.listar(req.usuario)));
   plataforma.post('/finanzas/resumenes', async (req, res) => res.status(201).json(await resumenes.crear(req.usuario, req.body || {})));
