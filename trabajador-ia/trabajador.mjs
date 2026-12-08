@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -261,8 +261,11 @@ async function textoDeDocumento(archivo) {
   return JSON.stringify({ archivo, paginas: r.paginas, texto: r.texto.slice(0, 150000) });
 }
 
-async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }) {
-  let instrucciones = sistema || '';
+async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }) {
+  const fijo = sistema || '';
+  // Lo que cambia en cada mensaje (hora, datos, fragmentos, apuntes) va pegado al último mensaje, no al sistema:
+  // así el principio de la charla es igual al anterior y Ollama no lo vuelve a leer.
+  let instrucciones = String(contexto || '');
   let fuentes = [];
   let historial = Array.isArray(mensajes) ? [...mensajes] : [];
   if (!formato && (modoBiblio !== 'no' || documento) && pregunta) {
@@ -300,9 +303,14 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
       instrucciones += `\n\nNo encontraste nada sobre esto en la biblioteca de ${modoBiblio}: decilo al principio y respondé con lo que sabés en general.`;
     }
   }
+  const extra = instrucciones.trim();
+  if (extra && historial.length && historial.at(-1).role === 'user') {
+    const ultimo = historial.at(-1);
+    historial = [...historial.slice(0, -1), { role: 'user', content: `[Información para esta respuesta — no la repitas tal cual]\n${extra}\n\n[Mensaje]\n${ultimo.content}` }];
+  }
   const contenido = await chatOllama({
     model: modelo,
-    messages: [{ role: 'system', content: instrucciones }, ...historial],
+    messages: [{ role: 'system', content: extra && !(historial.length && historial.at(-1).role === 'user') ? `${fijo}\n\n${extra}` : fijo }, ...historial],
     ...(formato ? { format: formato } : {}),
     options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
   });

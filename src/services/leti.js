@@ -8,6 +8,7 @@ import * as recuerdos from './letiRecuerdos.js';
 import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
 import * as excel from './finanzasExcel.js';
+import fs from 'node:fs';
 import * as letiAcciones from './letiAcciones.js';
 import * as letiPlan from './letiPlan.js';
 import * as letiCRM from './letiCRM.js';
@@ -20,10 +21,55 @@ const MAX_CARACTERES_CONTEXTO = 12000;
 const MAX_TOKENS_RESPUESTA = 1400; // respuestas completas: Leti puede tomarse su tiempo
 const MAX_INSTRUCCIONES = 2000;
 
+const fechaDia = (d) => new Intl.DateTimeFormat('es-AR', { dateStyle: 'full', timeZone: 'America/Argentina/Buenos_Aires' }).format(d);
 const fechaLarga = (d) => new Intl.DateTimeFormat('es-AR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(d);
 
 /** Personalidad de Leti. Las indicaciones del consultor se suman al final. */
-export function instruccionesSistema(usuario, extra = '', ahora = new Date(), memoria = []) {
+const VERSION_APP = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version; } catch { return ''; } })();
+
+/** Nombre legible del modelo: "qwen3-8b" → "Qwen3 de 8.000 millones de parámetros (de Alibaba)". */
+export function describirModelo(m = '') {
+  const t = String(m).toLowerCase();
+  const tam = /(\d+(?:\.\d+)?)b\b/.exec(t)?.[1];
+  const millones = tam ? ` de ${new Intl.NumberFormat('es-AR').format(Number(tam) * 1000)} millones de parámetros` : '';
+  if (/qwen/.test(t)) return `Qwen${/qwen(\d+(?:\.\d+)?)/.exec(t)?.[1] || ''}${millones} (de Alibaba)`;
+  if (/llama/.test(t)) return `Llama ${/llama(\d+(?:\.\d+)?)/.exec(t)?.[1] || ''}${millones} (de Meta)`.replace(/\s+/g, ' ');
+  if (/gemma/.test(t)) return `Gemma${millones} (de Google)`;
+  if (/mistral/.test(t)) return `Mistral${millones}`;
+  return m || 'un modelo local';
+}
+
+/** Saludos y agradecimientos: se contestan al instante, sin hacer esperar al modelo. */
+export function saludoRapido(texto, nombre = '', ahora = new Date()) {
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[¿?¡!.,;:)(]+|[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const sinNombre = t.replace(/\b(?:lett?[iy]|leti)\b/g, '').replace(/\s+/g, ' ').trim();
+  const n = (nombre || '').split(/\s+/)[0];
+  const hora = Number(new Intl.DateTimeFormat('es-AR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(ahora));
+  const momento = hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches';
+  if (/^(?:hola|holis|buenas|buen dia|buenos dias|buenas tardes|buenas noches|que tal|como va|como andas|como estas|hola como (?:estas|andas|va))(?: (?:como (?:estas|andas|va)|que tal))?$/.test(sinNombre))
+    return `${momento}${n ? `, ${n}` : ''}! 😊 Acá estoy. ¿En qué te ayudo? Si querés, preguntame "¿qué tengo hoy?".`;
+  if (/^(?:gracias|muchas gracias|mil gracias|genial gracias|perfecto gracias|ok gracias|dale gracias|joya|genial|perfecto|buenisimo|excelente)$/.test(sinNombre)) return '¡De nada! Cualquier cosa, acá estoy.';
+  if (/^(?:chau|chao|nos vemos|hasta manana|hasta luego|buenas noches chau)$/.test(sinNombre)) return `¡Chau${n ? `, ${n}` : ''}! Que andes bien.`;
+  return null;
+}
+
+/** "¿Qué versión de IA tenés?", "¿qué modelo usás?", "¿con qué IA funcionás?" */
+export function preguntaModelo(texto) {
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[¿?¡!.]+/g, '').replace(/^(?:(?:lett?[iy]|hola|che)[\s,]+)+/, '').trim();
+  return t.length < 90 && /\b(?:que|cual)\s+(?:es\s+(?:tu|la)\s+)?(?:version|modelo)\s+(?:de\s+)?(?:ia|inteligencia\s+artificial|llm|tenes|usas|sos|estas\s+usando|corres)|\bque\s+(?:ia|modelo|llm)\s+(?:sos|usas|tenes|estas\s+usando)|\bcon\s+que\s+(?:ia|modelo)\s+(?:funcionas|andas|corres|trabajas|respondes)|\btu\s+version\b|\bque\s+modelo\s+de\s+(?:ia|lenguaje)\b/.test(t);
+}
+
+/** Respuesta con los datos reales de la PC y de LeadFlow. */
+export function textoModelo(n) {
+  const charla = n?.leti?.modeloChat || n?.info?.modelo || '';
+  const base = n?.info?.modelo || '';
+  return [`Soy Leti. Converso con **${charla || 'el modelo de la PC'}**: ${describirModelo(charla)}, que corre en tu PC con Ollama, sin internet.`,
+    base && base !== charla ? `Para entender pedidos y estudiar uso **${base}** (${describirModelo(base)}).` : 'Con ese mismo modelo entiendo los pedidos y estudio la biblioteca.',
+    `Versiones: trabajador de la PC ${n?.info?.version || 'sin datos'} · LeadFlow ${VERSION_APP}.`,
+    (n?.info?.modelos || []).length > 1 ? `Modelos instalados: ${n.info.modelos.join(', ')}. Lo cambiás en Plataforma → Agente IA → "Modelo con el que conversa".` : ''].filter(Boolean).join('\n');
+}
+
+export function instruccionesSistema(usuario, extra = '', ahora = new Date(), memoria = [], modelo = '') {
   const nombre = (usuario?.nombre || '').split(/\s+/)[0] || 'el consultor';
   return [
     `Sos Leti, la asistente personal de ${nombre} (consultor de Revoluxia). Sos cálida, cercana y con buena onda, como una compañera de trabajo que lo conoce: le hablás de vos, en rioplatense, y de vez en cuando lo llamás por su nombre.`,
@@ -32,8 +78,8 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
     'No tenés acceso a internet, al correo ni al calendario. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
     'Nunca digas que configuraste, programaste, ejecutaste, instalaste o cambiaste algo: vos solo conversás. Las acciones las hace el sistema cuando él te lo pide con frases como "cada hora revisá …", "limpiá la PC", "ejecutá: …" o "agendá …", y el sistema confirma. Si te pide algo así, decile qué frase usar.',
-    'Sobre vos misma decí solo la verdad: sos un modelo que corre en la PC de Paulo, no hablás con otras IAs ni con nadie más, y no te estás entrenando ni actualizando. Aprendés de dos formas: las frases de música que te enseña y lo que te pide que recuerdes ("acordate que…"). Si no sabés algo, decilo.',
-    `Hoy es ${fechaLarga(ahora)} (hora de Argentina).`,
+    `Sobre vos misma decí solo la verdad: sos Leti y funcionás con ${modelo ? describirModelo(modelo) : 'un modelo de IA'}, que corre en la PC de Paulo; no hablás con otras IAs ni con nadie más. No te entrenás: aprendés guardando apuntes de lo que estudiás de su biblioteca, las frases de música que te enseña y lo que te pide que recuerdes ("acordate que…"). Si no sabés algo, decilo.`,
+    `Hoy es ${fechaDia(ahora)}.`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
     memoria.length ? `Cosas que ${nombre} te pidió que recuerdes (tenelas en cuenta cuando vengan al caso):\n${memoria.map((r) => `- ${r}`).join('\n')}` : '',
   ].filter(Boolean).join('\n');
@@ -163,6 +209,23 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // Finanzas: "gasté 15000 en el super", "¿cómo vengo este mes?" se resuelven por código.
+  // "hola Leti", "gracias", "chau": al instante
+  const saludo = saludoRapido(contenido, usuario.nombre);
+  if (saludo) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: saludo, estado: 'listo', accion: 'info' });
+    return;
+  }
+  // "¿Tenés el plan de trabajo de Diego Beccari?": lo que está cargado en su Plan de consultoría
+  const consultaPlan = letiPlan.interpretarConsulta(contenido);
+  if (consultaPlan) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: await letiPlan.resumen(consultaPlan.cliente), estado: 'listo', accion: 'plan' });
+    return;
+  }
+  // "¿Qué versión de IA tenés?": con los datos reales, no lo que el modelo crea de sí mismo
+  if (preguntaModelo(contenido)) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: textoModelo(await nodo.obtenerNodo()), estado: 'listo', accion: 'info' });
+    return;
+  }
   // Una acción que Leti propuso y espera tu OK (agendar, tarea en un cliente, gasto, plan)
   const respuestaAccion = await letiAcciones.responderPendiente(usuario, c, contenido);
   if (respuestaAccion) {
@@ -374,7 +437,10 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,
     entrada: {
-      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow + charlas + textoSobreEstudio(n.info?.estudio),
+      // Lo fijo va en "sistema" y lo que cambia en cada mensaje va en "contexto" (la PC lo pega al último mensaje):
+      // así Ollama reusa lo ya leído de la charla y responde mucho más rápido.
+      sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria, n.leti?.modeloChat || n.info?.modelo || ''),
+      contexto: `Ahora son las ${new Intl.DateTimeFormat('es-AR', { timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())} (hora de Argentina).${datosLeadflow}${charlas}${textoSobreEstudio(n.info?.estudio)}`.trim(),
       mensajes: historial(mensajes),
       maxTokens: MAX_TOKENS_RESPUESTA,
       modelo: n.leti?.modeloChat || '',
@@ -394,7 +460,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+  const sinPC = saludoRapido(contenido) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
     || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;

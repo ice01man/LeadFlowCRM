@@ -148,3 +148,28 @@ export async function guardar(usuario, p) {
   });
   return `Listo: cargué ${nuevas.length} fases y ${nuevas.reduce((a, f) => a + f.tareas.length, 0)} tareas en el Plan de consultoría de ${org.nombre}. Lo ves en Plataforma → ${org.nombre} → Plan.`;
 }
+
+
+// ---------- "¿Tenés el plan de trabajo de X?" ----------
+
+export function interpretarConsulta(textoOriginal = '') {
+  const t = sinAcentos(textoOriginal).replace(/[¿?¡!.]+/g, '').replace(/^(?:(?:lett?[iy]|hola|che)[\s,]+)+/, '').trim();
+  if (t.length > 160) return null;
+  const x = /^(?:(?:tenes|tenemos|hay|existe|mostrame|pasame|decime|como\s+(?:va|viene|esta))\s+(?:cargado\s+)?(?:el\s+|un\s+)?plan(?:\s+de\s+(?:trabajo|accion|consultoria))?|(?:como\s+(?:va|viene)\s+)?(?:el\s+)?plan\s+de\s+(?:trabajo|accion|consultoria))\s+(?:de|del|para)\s+(?:el\s+cliente\s+|la\s+empresa\s+)?(.+)$/.exec(t);
+  return x ? { cliente: x[1].trim() } : null;
+}
+
+/** Resumen del Plan de consultoría cargado en el cliente (o cómo cargarlo). */
+export async function resumen(cliente) {
+  const org = await clienteDeLaCharla(cliente);
+  if (!org) return `No encontré un cliente que se llame "${cliente}". Decime el nombre como está cargado en Plataforma.`;
+  const plan = await db.org(String(org._id)).planes.findOne({});
+  const tareas = (plan?.fases || []).flatMap((f) => f.tareas || []);
+  if (!plan || !tareas.length) return `${org.nombre} todavía no tiene plan de trabajo cargado. Si tenés el PDF, adjuntalo con 📎 en esta charla y decime "cargá el plan en ${org.nombre}": lo armo y te lo muestro antes de guardarlo.`;
+  const hechas = tareas.filter((t) => t.estado === 'completada').length;
+  const proximas = tareas.filter((t) => t.estado !== 'completada' && t.fechaVencimiento).sort((a, b) => new Date(a.fechaVencimiento) - new Date(b.fechaVencimiento)).slice(0, 3);
+  return [`Sí: **${plan.titulo || 'Plan de trabajo'}** de ${org.nombre} (${plan.estado || 'borrador'}). Avance: ${hechas} de ${tareas.length} tareas (${Math.round((hechas / tareas.length) * 100)} %).`, '',
+    ...(plan.fases || []).map((f) => `- **${f.nombre}**: ${(f.tareas || []).filter((t) => t.estado === 'completada').length}/${(f.tareas || []).length} tareas${f.fechaFin ? `, hasta el ${fmt(f.fechaFin)}` : ''}`),
+    proximas.length ? `\nLo próximo: ${proximas.map((t) => `${t.titulo} (${fmt(t.fechaVencimiento)})`).join('; ')}.` : '',
+    `\nLo ves y editás en Plataforma → ${org.nombre} → Plan.`].filter(Boolean).join('\n');
+}
