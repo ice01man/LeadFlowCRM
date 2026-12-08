@@ -147,6 +147,8 @@ export function interpretar(textoOriginal = '') {
     if (f) return { tipo: 'mover', que: f.resto.replace(/^(?:la\s+|el\s+|lo\s+de\s+)/i, '').replace(/\s+(?:al|a|para(?:\s+el)?|el)$/i, '').trim(), fecha: f.fecha, conHora: f.conHora };
   }
   if ((x = /^(?:borra|saca|cancela|elimina)\s+(?:de\s+la\s+agenda\s+)?(?:la\s+|el\s+|lo\s+de\s+)?(.+?)(?:\s+de\s+la\s+agenda)?$/.exec(t)) && !/^\d{1,2}$/.test(x[1])) return { tipo: 'cancelar', que: recortar(original, x[1]) };
+  // "generame tareas en la agenda según los días", "pasá estas tareas a la agenda": toma la lista que Leti mostró antes
+  if (/^(?:(?:genera|crea|arma|carga|pasa|pone|mete|hace|agenda|agrega|anota)(?:me|la|las|los|melas)?\s+(?:estas\s+|esas\s+|las\s+|todas\s+las\s+)?(?:tareas|actividades|pendientes)(?:\s+(?:propuestas|anteriores|del\s+plan|de\s+arriba|que\s+(?:me\s+)?propusiste))?\s+(?:en|a|al)\s+(?:la\s+|mi\s+|el\s+)?(?:agenda|calendario)\b.*|(?:agenda|pasa|pone|carga)(?:me)?(?:las|los|melas)\s+(?:en|a)\s+(?:la\s+)?(?:agenda|calendario)\b.*|agenda(?:me)?\s+(?:estas|esas|las|todas\s+las)\s+(?:tareas|actividades)\b.*)$/.test(t)) return { tipo: 'desde_lista', texto: t };
   // "generame una tarea", "creame un recordatorio" sin decir qué: preguntar en vez de dejarlo pasar
   if (/^(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)$/.test(t)) return { tipo: 'agendar_falta' };
   if ((x = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)(?:\s+(?:para|de|que\s+diga))?\s*:?|(?:nueva\s+)?tarea\s*:|agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
@@ -351,6 +353,7 @@ export async function atender(usuario, c, pedido) {
     case 'mover': return mover(usuario, c, pedido.que, pedido.fecha, pedido.conHora);
     case 'cancelar': return cancelar(usuario, c, pedido.que);
     case 'agendar': return agendar(usuario, pedido);
+    case 'desde_lista': return proponerDesdeLista(c, pedido.texto || '');
     case 'agendar_falta': return '¿Qué tarea? Decime, por ejemplo: "generame una tarea para llamar a Juan el viernes a las 10" o "tarea: pagar el monotributo".';
     default: return '';
   }
@@ -399,3 +402,110 @@ export async function decidirSeguimiento(usuario, orgId, accionId, { decision } 
   await motor.ejecutar(ctxDe(usuario, org), a);
   return { ok: true };
 }
+
+
+// ---------- Una lista de tareas (por día) que Leti mostró antes → a la agenda, con tu OK ----------
+
+const NOMBRES_DIA = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+
+/**
+ * Lee una lista como la que escribe Leti: días ("Lunes", "**Martes:**") y debajo viñetas ("* Crear un plan (2 horas)").
+ * Devuelve [{ dia: 0-6 (lunes = 0) | null, titulo }], sin repetidas ni "no hay tareas".
+ */
+export function tareasDeTexto(texto) {
+  const salida = []; const vistas = new Set();
+  let dia = null;
+  for (const linea of String(texto || '').split('\n')) {
+    const l = sinAcentos(linea).replace(/[*_#]/g, '').trim();
+    const d = new RegExp(String.raw`^(?:dia\s+\d+\s*[-:.]?\s*)?(${NOMBRES_DIA.join('|')})\b(?:\s+\d{1,2}(?:/\d{1,2})?)?(?:\s+y\s+\w+)?\s*:?$`).exec(l);
+    if (d) { dia = NOMBRES_DIA.indexOf(d[1]); continue; }
+    const v = /^\s*(?:[-*•·]|\d{1,2}[.)])\s+(.+)$/.exec(linea);
+    if (!v) continue;
+    const titulo = v[1].replace(/\*\*/g, '').replace(/\s*\((?:\d+(?:[.,]\d+)?\s*(?:h|hs|hora|horas|min|minutos)|[^)]*\bhoras?\b[^)]*)\)\s*$/i, '').replace(/\s+/g, ' ').trim().replace(/[.;]$/, '');
+    if (titulo.length < 3 || /^no\s+hay\s+tareas/i.test(sinAcentos(titulo))) continue;
+    const clave = sinAcentos(titulo).replace(/\s+/g, ' ').replace(/actualizare\b/, 'actualizar');
+    if (vistas.has(clave)) continue;
+    vistas.add(clave);
+    salida.push({ dia, titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1) });
+  }
+  return salida;
+}
+
+/** Fechas: los días de la semana van a la semana que viene (o a esta, si hoy es lunes); sin día, una por día hábil desde mañana. */
+export function fechasParaTareas(tareas, ahora = new Date()) {
+  const hoy = new Date(ahora.getTime() - OFFSET);
+  const base = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate()));
+  const dow = (base.getUTCDay() + 6) % 7; // lunes = 0
+  const lunes = new Date(base.getTime() + (dow === 0 ? 0 : 7 - dow) * 864e5);
+  let siguiente = new Date(base.getTime() + 864e5);
+  const habil = () => { while ([0, 6].includes(siguiente.getUTCDay())) siguiente = new Date(siguiente.getTime() + 864e5); const f = siguiente; siguiente = new Date(siguiente.getTime() + 864e5); return f; };
+  return tareas.map((x) => {
+    const f = x.dia === null ? habil() : new Date(lunes.getTime() + x.dia * 864e5);
+    return { titulo: x.titulo, fecha: new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate(), 12) + OFFSET) };
+  });
+}
+
+/** ¿De qué cliente se habla? En el pedido o en la charla reciente (nombre de la empresa o una palabra propia de él, como "Diego"). */
+async function clienteDeLaCharla(texto, mensajes) {
+  const orgs = await empresasActivas();
+  const comunes = new Set(['empresa', 'grupo', 'consultora', 'comercial', 'servicios', 'la', 'el', 'de', 'del', 'los', 'las', 'sa', 'srl', 'sas']);
+  const palabras = (o) => sinAcentos(o.nombre).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !comunes.has(w));
+  for (const fuente of [texto, ...mensajes.map((m) => m.texto)]) {
+    const t = ` ${sinAcentos(fuente || '').replace(/[^a-z0-9]+/g, ' ')} `;
+    const o = orgs.find((x) => t.includes(` ${sinAcentos(x.nombre).replace(/[^a-z0-9]+/g, ' ').trim()} `)) || orgs.find((x) => palabras(x).some((w) => t.includes(` ${w} `)));
+    if (o) return o;
+  }
+  return null;
+}
+
+async function proponerDesdeLista(c, texto = '') {
+  const previos = await db.plataforma.letiMensajes.list({ conversacionId: c._id, estado: 'listo' }, { sort: { createdAt: -1 }, limit: 12 });
+  const fuente = previos.find((m) => m.rol === 'leti' && tareasDeTexto(m.texto).length >= 2);
+  if (!fuente) return 'No encontré una lista de tareas en esta charla. Pedime primero el plan ("armame las tareas de la semana para …") y después decime "pasalas a la agenda". O agendá una por una: "tarea: definir el objetivo de la campaña el lunes".';
+  const items = fechasParaTareas(tareasDeTexto(fuente.texto)).slice(0, 30);
+  // Si la charla es sobre un cliente, van a las Tareas de ese cliente (salvo que pidas "mi agenda")
+  const miAgenda = /\bmi\s+agenda\b|\bmi\s+calendario\b/.test(texto);
+  const org = miAgenda ? null : await clienteDeLaCharla(texto, previos);
+  await db.plataforma.letiConversaciones.update(c._id, { pendienteAgenda: { items, cuando: new Date(), organizacionId: org ? String(org._id) : null, cliente: org?.nombre || '' } });
+  const porDia = new Map();
+  for (const i of items) { const k = cuando(i.fecha, false); porDia.set(k, [...(porDia.get(k) || []), i.titulo]); }
+  const destino = org ? `en las **Tareas de ${org.nombre}** (las ves en su CRM → Tareas, a tu nombre)` : 'en tu **Agenda** (como tareas del día, también en tus tareas de Google)';
+  return [`Voy a crear **${items.length} tareas** ${destino}:`, '',
+    ...[...porDia].map(([dia, lista]) => `**${dia.charAt(0).toUpperCase() + dia.slice(1)}**\n${lista.map((x) => `- ${x}`).join('\n')}`), '',
+    `Saqué las repetidas. ¿Las creo? Respondé **"sí"** o **"no"**.${org ? ' Si las querés en tu agenda personal, decime **"en mi agenda"**.' : ' Si son de un cliente, decime **"en las tareas de …"** con su nombre.'}`].join('\n');
+}
+
+/** Respuesta a "¿las agendo?": "sí" las crea; "no" o cualquier otra cosa descarta la propuesta. Devuelve texto o null. */
+export async function responderPendienteAgenda(usuario, c, contenido) {
+  const p = c?.pendienteAgenda;
+  if (!p) return null;
+  await db.plataforma.letiConversaciones.update(c._id, { pendienteAgenda: null });
+  if (Date.now() - new Date(p.cuando) > 30 * 60e3) return null;
+  const t = sinAcentos(String(contenido).trim().replace(/^(?:lett?[iyí][\s,:]+)/i, '')).replace(/[¿?¡!.]+/g, '').trim();
+  if (/^(?:no|cancela|dejalo|olvidalo|no\s+las\s+agendes)$/.test(t)) return 'Listo, no agendé nada.';
+  const aMiAgenda = /^(?:(?:si\s*,?\s*)?(?:en|a)\s+mi\s+agenda|ponelas\s+en\s+mi\s+agenda)$/.test(t);
+  if (!aMiAgenda && !/^(?:si\s*,?\s*)?(?:en|a|para)\s+/.test(t) && !/^(?:si|sip|dale|ok|okey|confirmo|agendalas|crealas|hacelo|de\s+una|si\s*,?\s*(?:dale|agendalas|crealas))$/.test(t)) return null;
+  // "en las tareas de Diego", "en Empresa B": a otro cliente
+  const otro = !aMiAgenda && /^(?:si\s*,?\s*)?(?:en|a|para)\s+(?:las\s+tareas\s+de\s+|el\s+crm\s+de\s+)?(.+)$/.exec(t);
+  const orgElegida = otro ? await clienteDeLaCharla(otro[1], []) : null;
+  if (otro && !orgElegida) {
+    await db.plataforma.letiConversaciones.update(c._id, { pendienteAgenda: { ...p, cuando: new Date() } });
+    return `No encontré un cliente que se llame "${otro[1]}". Decime "sí" para crearlas donde te dije, o "en mi agenda".`;
+  }
+  if (orgElegida) Object.assign(p, { organizacionId: String(orgElegida._id), cliente: orgElegida.nombre });
+  if (p.organizacionId && !aMiAgenda) {
+    const r = db.org(p.organizacionId);
+    for (const i of p.items) {
+      await r.tareas.create({ organizacionId: p.organizacionId, owner: usuario.id, creadaPor: usuario.id, titulo: String(i.titulo).slice(0, 150), descripcion: 'Creada por Leti desde el plan que armaron juntos.', fechaVencimiento: new Date(i.fecha), prioridad: 'media', estado: 'pendiente', contactoId: null, contactoNombre: '', oportunidadId: null, dependeDe: [] });
+    }
+    return `Listo: creé ${p.items.length} tareas en ${p.cliente}. Las ves entrando a ${p.cliente} → Tareas ("Mis tareas"), ordenadas por vencimiento.`;
+  }
+  let google = '';
+  for (const i of p.items) {
+    const item = await db.plataforma.agenda.create({ usuarioId: usuario.id, titulo: String(i.titulo).slice(0, 200), fecha: new Date(i.fecha), conHora: false, organizacionId: null, cliente: '', origen: 'leti' });
+    const g = await google_sincronizar(item);
+    if (g === 'tarea' || g === 'evento') google = ' También están en tus tareas de Google.';
+  }
+  return `Listo: agendé ${p.items.length} tareas.${google} Las ves en Agenda; preguntame "¿qué tengo esta semana?".`;
+}
+const google_sincronizar = (item) => google.sincronizar(item, 'crear', { esTarea: true }).catch(() => null);

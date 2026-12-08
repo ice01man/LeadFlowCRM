@@ -146,6 +146,12 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // Finanzas: "gasté 15000 en el super", "¿cómo vengo este mes?" se resuelven por código.
+  // Una lista de tareas esperando tu OK para ir a la agenda ("sí" / "no")
+  const respuestaAgenda = await letiCRM.responderPendienteAgenda(usuario, c, contenido);
+  if (respuestaAgenda) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: respuestaAgenda, estado: 'listo', accion: 'crm' });
+    return;
+  }
   // Primero, si había un aumento esperando tu OK ("sí", "quedó en 1.850.000", "no")
   const respuestaPendiente = await letiFinanzas.responderPendiente(usuario, c, contenido);
   if (respuestaPendiente) {
@@ -345,7 +351,7 @@ export async function enviar(usuario, body = {}) {
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
   const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
-    || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId))?.pendienteFinanzas); // respuesta a un aumento
+    || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);
