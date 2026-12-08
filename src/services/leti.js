@@ -70,6 +70,9 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     const r = c && await letiPC.atender({ id: c.usuarioId }, c, id, { tipo: 'accion', accion: 'estado' }).catch(() => null);
     if (r) await db.plataforma.letiMensajes.update(id, { texto: r.texto, estado: r.estado, pcTareaId: r.pcTareaId || '', accion: r.accion || 'pc', segundos });
     else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No tengo esos datos a mano. Decime "estado de la PC" y la reviso de verdad.' });
+  } else if (fingeCarga(respuesta)) {
+    // El modelo dice que cargó un plan o tareas en el CRM: eso lo hace el código, y en esta respuesta no se hizo nada
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Desde Plataforma → el cliente → Plan de consultoría podés cargar fases y tareas.' });
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
@@ -437,6 +440,13 @@ export function inventaPC(texto) {
   const datos = [cerca('cpu|procesador'), cerca('ram|memoria'), cerca('ssd|sdd|hdd|disco|discos|almacenamiento'), cerca('temperatura|temp')]
     .filter((re) => re.test(t)).length;
   return datos >= 2 && /\b(?:pc|compu|computadora|sistema|maquina|equipo)\b/.test(t);
+}
+
+/** "cargo el plan de trabajo en el cliente…", "ya tengo cargado…", "creé las tareas en el CRM": acciones sobre el CRM que el modelo no puede hacer. */
+export function fingeCarga(texto) {
+  const t = String(texto || '').slice(0, 400).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return /\b(?:cargo|cargue|ya\s+(?:lo\s+|la\s+|los\s+|las\s+)?cargue|tengo\s+cargad[oa]s?|quedo\s+cargad[oa]|guarde|cree|registre|subi|agregue)\b[^.\n]{0,80}\b(?:plan|tareas?|cliente|crm|cronograma)\b/.test(t)
+    || /\bahora\s+tengo\s+acceso\s+completo\b/.test(t);
 }
 
 export function fingeAccion(texto) {

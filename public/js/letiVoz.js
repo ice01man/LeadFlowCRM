@@ -20,7 +20,20 @@ export function vozEspanol() {
   return femenina(voces.filter((v) => v.lang === 'es-AR')) || femenina(voces.filter((v) => /es-(419|US|MX)/.test(v.lang))) || femenina(voces)
     || voces.find((v) => v.lang === 'es-AR') || voces[0];
 }
-function textoPlano(t) { return String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim(); }
+/**
+ * Números como se dicen: "$1.500.000" → "1500000 pesos" (sin el punto de miles, que la voz lee como "punto cero cero cero"),
+ * "2,5 %" → "2 coma 5 por ciento", "US$ 22,25" → "22 coma 25 dólares".
+ */
+export function numerosParaVoz(t) {
+  const limpio = (n) => n.replace(/\.(?=\d{3}(?:\D|$))/g, '').replace(/,(\d+)/, ' coma $1');
+  return String(t)
+    .replace(/(?:US\$|U\$S|USD)\s?(\d[\d.]*(?:,\d+)?)/gi, (_, n) => `${limpio(n)} dólares`)
+    .replace(/\$\s?(-?\d[\d.]*(?:,\d+)?)/g, (_, n) => `${limpio(n)} pesos`)
+    .replace(/\b\d{1,3}(?:\.\d{3})+(?:,\d+)?\b/g, (n) => limpio(n))
+    .replace(/(\d+),(\d+)/g, '$1 coma $2')
+    .replace(/\s?%/g, ' por ciento');
+}
+function textoPlano(t) { return numerosParaVoz(String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*#`>_]/g, '').replace(/^\s*[-•]\s+/gm, '')).replace(/\s+/g, ' ').trim(); }
 // El navegador carga la lista de voces de a poco: hasta que llega, se espera (como mucho 2 s) para no hablar con la voz por defecto.
 function vocesListas() {
   if (speechSynthesis.getVoices().length) return Promise.resolve();
