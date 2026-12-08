@@ -59,11 +59,18 @@ export async function borrarMovimiento(usuario, id) {
   return { ok: true };
 }
 
+const MES = /^\d{4}-\d{2}$/;
 function limpiarFijo(d = {}, parcial = false) {
   const r = {};
+  if (d.tipo !== undefined || !parcial) r.tipo = d.tipo === 'ingreso' ? 'ingreso' : 'gasto';
+  for (const k of ['desde', 'hasta']) {
+    if (d[k] === undefined) continue;
+    if (d[k] && !MES.test(String(d[k]))) throw badRequest('El mes tiene que tener el formato AAAA-MM.');
+    r[k] = d[k] || '';
+  }
   if (!parcial || d.concepto !== undefined) r.concepto = texto(d.concepto, 'El concepto', { max: 120 });
   if (!parcial || d.monto !== undefined) r.monto = Math.round(numero(d.monto, 'El monto', { min: 0.01, max: 1e12 }) * 100) / 100;
-  if (d.categoria !== undefined || !parcial) r.categoria = CATEGORIAS.includes(d.categoria) ? d.categoria : 'Otros';
+  if (d.categoria !== undefined || !parcial) r.categoria = r.tipo === 'ingreso' || (parcial && d.tipo === 'ingreso') ? 'Ingresos' : CATEGORIAS.includes(d.categoria) ? d.categoria : 'Otros';
   if (d.moneda !== undefined || !parcial) r.moneda = MONEDAS_FINANZAS.includes(d.moneda) ? d.moneda : 'ARS';
   if (d.activo !== undefined) r.activo = d.activo !== false;
   return r;
@@ -72,10 +79,36 @@ export const listarFijos = (usuario) => db.plataforma.finanzasFijos.list({ usuar
 export async function crearFijo(usuario, datos) {
   return db.plataforma.finanzasFijos.create({ usuarioId: usuario.id, activo: true, ...limpiarFijo(datos) });
 }
-export async function actualizarFijo(usuario, id, datos) {
-  await propio(db.plataforma.finanzasFijos, usuario, id, 'Gasto fijo');
-  return db.plataforma.finanzasFijos.update(id, limpiarFijo(datos, true));
+/**
+ * Cambios de un fijo. Si cambia el monto y se indica desdeMes ('AAAA-MM'), el monto nuevo vale desde ese mes
+ * y los meses anteriores conservan el que tenían (para un aumento de sueldo o del alquiler).
+ */
+export async function actualizarFijo(usuario, id, datos = {}) {
+  const f = await propio(db.plataforma.finanzasFijos, usuario, id, 'Fijo');
+  const cambios = limpiarFijo(datos, true);
+  if (cambios.monto !== undefined && datos.desdeMes) {
+    if (!MES.test(String(datos.desdeMes))) throw badRequest('El mes tiene que tener el formato AAAA-MM.');
+    const hist = historialDe(f).filter((h) => h.desde < datos.desdeMes);
+    hist.push({ desde: datos.desdeMes, monto: cambios.monto });
+    cambios.historial = hist;
+    cambios.monto = hist.at(-1).monto; // el monto "de hoy" es el último
+  }
+  return db.plataforma.finanzasFijos.update(id, cambios);
 }
+
+/** Historial de montos ordenado; el primero vale desde siempre. */
+export function historialDe(f) {
+  const h = Array.isArray(f.historial) && f.historial.length ? [...f.historial] : [{ desde: '0000-00', monto: f.monto }];
+  return h.sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
+}
+/** Monto de un fijo en un mes (sin mes: el actual). */
+export function montoEn(f, mes = null) {
+  if (!mes) return f.monto;
+  const h = historialDe(f);
+  return (h.filter((x) => x.desde <= mes).at(-1) || h[0]).monto;
+}
+/** ¿El fijo cuenta en ese mes? (activo y dentro de desde/hasta) */
+export const vigenteEn = (f, mes = null) => f.activo !== false && (!mes || ((!f.desde || f.desde <= mes) && (!f.hasta || mes <= f.hasta)));
 export async function borrarFijo(usuario, id) {
   await propio(db.plataforma.finanzasFijos, usuario, id, 'Gasto fijo');
   await db.plataforma.finanzasFijos.remove(id);
@@ -106,15 +139,22 @@ export async function movimientosDelMes(usuario, mes) {
  * Resumen de un mes en una moneda. Los fijos activos cuentan todos los meses; si ese mes hay un gasto
  * cargado como fijo con el mismo concepto, se usa lo que realmente se pagó (no se cuenta dos veces).
  */
-export function calcularMes(movimientos, fijos, moneda = 'ARS') {
+export function calcularMes(movimientos, todosLosFijos, moneda = 'ARS', mes = null) {
   const mios = movimientos.filter((m) => (m.moneda || 'ARS') === moneda);
-  const ingresos = mios.filter((m) => m.tipo === 'ingreso').reduce((a, m) => a + m.monto, 0);
+  const enMoneda = todosLosFijos.filter((x) => vigenteEn(x, mes) && (x.moneda || 'ARS') === moneda);
+  // Ingresos fijos (sueldo): cuentan solos; si ese mes cargaste el cobro con el mismo nombre, vale lo cobrado
+  const cobrados = mios.filter((m) => m.tipo === 'ingreso');
+  let ingresos = cobrados.reduce((a, m) => a + m.monto, 0);
+  for (const f of enMoneda.filter((x) => x.tipo === 'ingreso')) {
+    if (!cobrados.some((m) => normal(m.concepto) === normal(f.concepto))) ingresos += montoEn(f, mes);
+  }
+  const fijos = enMoneda.filter((x) => x.tipo !== 'ingreso').map((x) => ({ ...x, monto: montoEn(x, mes) }));
   const gastos = mios.filter((m) => m.tipo === 'gasto');
   const variables = gastos.filter((m) => m.naturaleza !== 'fijo');
   const pagadosFijos = gastos.filter((m) => m.naturaleza === 'fijo');
   const usados = new Set();
   let fijosTotal = 0;
-  for (const f of fijos.filter((x) => x.activo !== false && (x.moneda || 'ARS') === moneda)) {
+  for (const f of fijos) {
     const pagos = pagadosFijos.filter((m) => normal(m.concepto) === normal(f.concepto));
     if (pagos.length) { pagos.forEach((p) => usados.add(p)); fijosTotal += pagos.reduce((a, p) => a + p.monto, 0); } else fijosTotal += f.monto;
   }
@@ -122,7 +162,7 @@ export function calcularMes(movimientos, fijos, moneda = 'ARS') {
   const variablesTotal = variables.reduce((a, m) => a + m.monto, 0);
   const porCategoria = {};
   for (const m of variables) porCategoria[m.categoria || 'Otros'] = (porCategoria[m.categoria || 'Otros'] || 0) + m.monto;
-  for (const f of fijos.filter((x) => x.activo !== false && (x.moneda || 'ARS') === moneda)) {
+  for (const f of fijos) {
     const pagado = pagadosFijos.filter((m) => normal(m.concepto) === normal(f.concepto)).reduce((a, p) => a + p.monto, 0);
     porCategoria[f.categoria || 'Otros'] = (porCategoria[f.categoria || 'Otros'] || 0) + (pagado || f.monto);
   }
@@ -165,13 +205,13 @@ export async function resumen(usuario, mes = mesActual()) {
   const actual = porMes.at(-1);
   const monedas = [...new Set(['ARS', ...actual.movimientos.map((m) => m.moneda || 'ARS'), ...fijos.filter((f) => f.activo !== false).map((f) => f.moneda || 'ARS')])];
   const historial = porMes.map(({ mes: m, movimientos }) => {
-    const c = calcularMes(movimientos, movimientos.length ? fijos : [], 'ARS'); // meses vacíos quedan en cero
+    const c = calcularMes(movimientos, movimientos.length ? fijos : [], 'ARS', m); // meses vacíos quedan en cero
     return { mes: m, ingresos: c.ingresos, gastos: c.gastos, resultado: c.resultado, conDatos: movimientos.length > 0 };
   });
   // Promedio de gastos variables de los últimos 3 meses con datos: base para "cuánto necesito ingresar".
   const conDatos = historial.slice(0, -1).filter((h) => h.conDatos).slice(-3);
-  const variablesPrevios = await Promise.all(porMes.filter((p) => conDatos.some((h) => h.mes === p.mes)).map((p) => calcularMes(p.movimientos, fijos, 'ARS').variables));
-  const delMes = monedas.map((m) => calcularMes(actual.movimientos, fijos, m));
+  const variablesPrevios = await Promise.all(porMes.filter((p) => conDatos.some((h) => h.mes === p.mes)).map((p) => calcularMes(p.movimientos, fijos, 'ARS', p.mes).variables));
+  const delMes = monedas.map((m) => calcularMes(actual.movimientos, fijos, m, mes));
   const pesos = delMes.find((d) => d.moneda === 'ARS');
   const variablesHabituales = variablesPrevios.length ? variablesPrevios.reduce((a, v) => a + v, 0) / variablesPrevios.length : pesos.variables;
   const ingresosSerie = historial.map((h) => h.ingresos);

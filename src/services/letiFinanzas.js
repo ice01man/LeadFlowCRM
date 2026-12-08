@@ -3,6 +3,7 @@
 import * as finanzas from './finanzas.js';
 import * as resumenes from './finanzasTarjeta.js';
 import * as consejos from './finanzasConsejos.js';
+import { db } from '../store/index.js';
 
 const plata = (monto, moneda = 'ARS') => new Intl.NumberFormat('es-AR', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(monto || 0);
 const sinAcentos = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -52,6 +53,23 @@ export function interpretar(textoOriginal = '') {
   const original = String(textoOriginal).trim().replace(/^(?:(?:let[iyí]|hola|che|buen(?:os|as)?\s+(?:d[ií]as?|tardes|noches)|buenas)[\s,:.!]+)+/i, '').replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
   const t = sinAcentos(original);
   if (!t || t.length > 160) return null;
+  // "mi sueldo es 1.800.000" (ingreso fijo)
+  let x = new RegExp(String.raw`^(?:mi\s+)?(sueldo|salario)(?:\s+(?:neto|de\s+bolsillo))?\s+(?:es|son|quedo\s+en|queda\s+en|ahora\s+es)(?:\s+de)?\s+${MONTO}$`).exec(t)
+    || new RegExp(String.raw`^(?:cobro|gano)\s+${MONTO}\s+de\s+(sueldo|salario)(?:\s+por\s+mes|\s+mensuales?)?$`).exec(t);
+  if (x) {
+    const g = x.slice(1).filter((v) => v !== undefined);
+    const [numero, mult] = /^(sueldo|salario)$/.test(g[0]) ? [g[1], /^(mil|k|lucas?|millon(?:es)?|palos?)$/.test(g[2] || '') ? g[2] : ''] : [g[0], /^(mil|k|lucas?|millon(?:es)?|palos?)$/.test(g[1] || '') ? g[1] : ''];
+    const monto = leerMonto(numero, mult);
+    if (monto > 0) return { tipo: 'sueldo', monto };
+  }
+  // "me dieron un 2,5% de aumento", "aumento del 3% en el alquiler que cobro", "me aumentaron el sueldo 2.5%"
+  x = /^(?:me\s+(?:dieron|pagaron|aplicaron)|tuve|hubo|cobro\s+con)?\s*(?:un\s+|una\s+)?(?:aumento|suba|ajuste)?\s*(?:del?\s+)?(\d+(?:[.,]\d+)?)\s*(?:%|por\s*ciento)\s*(?:de\s+(?:aumento|suba|ajuste))?(?:\s+(?:en|del|de|al)\s+(?:el\s+|la\s+|mi\s+)?(.+?))?(?:\s+desde\s+(\S+))?$/.exec(t);
+  const y = /^me\s+(?:aumentaron|subieron|ajustaron)\s+(?:el\s+|la\s+|mi\s+)?(.+?)\s+(?:un\s+|en\s+un\s+|en\s+)?(\d+(?:[.,]\d+)?)\s*(?:%|por\s*ciento)(?:\s+desde\s+(\S+))?$/.exec(t);
+  if ((x && /aumento|suba|ajuste/.test(t)) || y) {
+    const [pctTxt, que, desde] = y ? [y[2], y[1], y[3]] : [x[1], x[2], x[3]];
+    const porcentaje = Number(String(pctTxt).replace(',', '.'));
+    if (porcentaje > 0 && porcentaje <= 500) return { tipo: 'aumento', porcentaje, que: (que || '').trim(), desde: desde || '' };
+  }
   // Plan de pagos: "plan de pagos con 1.500.000 por mes", "si pago 2 millones por mes, ¿cuándo salgo?"
   const plan = new RegExp(String.raw`^(?:arma(?:me)?\s+(?:un\s+)?)?plan\s+(?:de\s+pagos?|para\s+(?:pagar|salir\s+de|bajar|cancelar)\s+(?:las\s+|mis\s+)?(?:deudas?|tarjetas))(?:\s+(?:con|pagando|de)\s+${MONTO}(?:\s+(?:por|al|cada)\s+mes|\s+mensuales?)?)?$|^(?:si\s+)?(?:pago|puedo\s+pagar|pagando)\s+${MONTO}\s+(?:por|al|cada)\s+mes(?:\s*,?\s*(?:cuando|en\s+cuanto(?:\s+tiempo)?)\s+(?:salgo|termino|cancelo|pago\s+todo)(?:\s+de\s+(?:las\s+)?(?:deudas?|tarjetas))?)?$`).exec(t);
   if (plan) {
@@ -103,19 +121,21 @@ function textoResumen(r) {
 const nombreMes = (mes) => new Intl.DateTimeFormat('es-AR', { month: 'long', timeZone: 'UTC' }).format(new Date(`${mes}-15T12:00:00Z`));
 
 /** Ejecuta el pedido y devuelve la respuesta de Leti. */
-export async function atender(usuario, pedido) {
+export async function atender(usuario, pedido, c = null) {
   if (pedido.tipo === 'recomendaciones') return consejos.recomendar(usuario, { presupuesto: pedido.presupuesto });
+  if (pedido.tipo === 'sueldo') return fijarSueldo(usuario, pedido);
+  if (pedido.tipo === 'aumento') return proponerAumento(usuario, pedido, c);
   if (pedido.tipo === 'gasto' || pedido.tipo === 'ingreso') {
     const fijos = await finanzas.listarFijos(usuario);
-    const fijo = pedido.tipo === 'gasto' && fijos.find((f) => f.activo !== false && sinAcentos(pedido.concepto).includes(sinAcentos(f.concepto)));
+    const fijo = fijos.find((f) => f.activo !== false && (f.tipo === 'ingreso') === (pedido.tipo === 'ingreso') && sinAcentos(pedido.concepto).includes(sinAcentos(f.concepto)));
     const categoria = pedido.tipo === 'ingreso' ? 'Ingresos' : fijo ? fijo.categoria : categorizar(pedido.concepto);
-    const naturaleza = fijo ? 'fijo' : 'variable';
+    const naturaleza = fijo && pedido.tipo === 'gasto' ? 'fijo' : 'variable';
     await finanzas.crearMovimiento(usuario, { tipo: pedido.tipo, monto: pedido.monto, moneda: pedido.moneda, concepto: fijo ? fijo.concepto : pedido.concepto, categoria, naturaleza }, 'leti');
     const r = await finanzas.resumen(usuario);
     const p = r.monedas.find((x) => x.moneda === pedido.moneda) || r.monedas[0];
     return pedido.tipo === 'gasto'
       ? `Anotado: gasto de ${plata(pedido.monto, pedido.moneda)} en ${fijo ? fijo.concepto : pedido.concepto} (${categoria}${fijo ? ', fijo' : ''}). En el mes llevás ${plata(p.gastos, p.moneda)} de gastos.`
-      : `Anotado: ingreso de ${plata(pedido.monto, pedido.moneda)} (${pedido.concepto}). En el mes entraron ${plata(p.ingresos, p.moneda)}.`;
+      : `Anotado: ingreso de ${plata(pedido.monto, pedido.moneda)} (${fijo ? fijo.concepto : pedido.concepto}). En el mes entraron ${plata(p.ingresos, p.moneda)}.`;
   }
   if (pedido.tipo === 'tarjeta') {
     const u = await resumenes.ultimo(usuario);
@@ -132,8 +152,13 @@ export async function atender(usuario, pedido) {
   if (pedido.tipo === 'resumen') return p.ingresos || p.gastos ? textoResumen(r) : 'Todavía no cargaste movimientos este mes. Decime, por ejemplo, "gasté 15000 en el super" o "cobré 200000 de la granja".';
   if (pedido.tipo === 'necesario') return r.necesario.monto ? `Necesitás ingresar al menos ${plata(r.necesario.monto)} por mes: ${plata(r.necesario.fijos)} de fijos y unos ${plata(r.necesario.variablesHabituales)} de gastos variables habituales.` : 'Todavía no tengo tus gastos fijos ni variables para calcularlo. Cargalos en Finanzas.';
   if (pedido.tipo === 'fijos') {
-    const activos = r.fijos.filter((f) => f.activo !== false);
-    return activos.length ? `Tus gastos fijos:\n${activos.map((f) => `- ${f.concepto}: ${plata(f.monto, f.moneda)}`).join('\n')}\nTotal: ${plata(p.fijos)} por mes.` : 'No tenés gastos fijos cargados. Agregalos en Finanzas → Gastos fijos.';
+    const activos = r.fijos.filter((f) => finanzas.vigenteEn(f, r.mes));
+    const gastos = activos.filter((f) => f.tipo !== 'ingreso');
+    const ingresos = activos.filter((f) => f.tipo === 'ingreso');
+    const linea = (f) => `- ${f.concepto}: ${plata(finanzas.montoEn(f, r.mes), f.moneda)}`;
+    if (!activos.length) return 'No tenés fijos cargados. Agregalos en Finanzas → Ingresos y gastos fijos.';
+    return [gastos.length ? `Tus gastos fijos:\n${gastos.map(linea).join('\n')}\nTotal: ${plata(p.fijos)} por mes.` : '',
+      ingresos.length ? `Tus ingresos fijos:\n${ingresos.map(linea).join('\n')}` : ''].filter(Boolean).join('\n\n');
   }
   if (pedido.tipo === 'consulta') {
     const q = sinAcentos(pedido.que).replace(/^(?:el|la|los|las)\s+/, '');
@@ -150,4 +175,79 @@ export async function contexto(usuario) {
   const r = await finanzas.resumen(usuario);
   const tarjetas = await consejos.contextoTarjetas(usuario);
   return `${textoResumen(r).replace(/\*\*/g, '')}${tarjetas ? `\n${tarjetas}` : ''}`;
+}
+
+
+// ---------- Ingresos fijos y aumentos ----------
+
+const MESES_NOMBRE = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreDelMes = (mes) => MESES_NOMBRE[Number(mes.slice(5, 7)) - 1];
+/** "enero", "el mes que viene", "" → 'AAAA-MM' (el próximo enero si ya pasó). */
+function mesDesde(texto, ahora = new Date()) {
+  const actual = finanzas.mesActual(ahora);
+  const t = sinAcentos(texto || '');
+  if (!t || /^(?:hoy|ahora|este)$/.test(t)) return actual;
+  if (/^(?:el\s+)?(?:mes\s+que\s+viene|proximo)$/.test(t)) return finanzas.sumarMes(actual, 1);
+  const i = MESES_NOMBRE.findIndex((m) => t.startsWith(m.slice(0, 3)));
+  if (i < 0) return actual;
+  let anio = Number(actual.slice(0, 4));
+  if (i + 1 < Number(actual.slice(5, 7)) - 1) anio += 1; // "desde enero" en diciembre = el que viene
+  return `${anio}-${String(i + 1).padStart(2, '0')}`;
+}
+
+async function fijarSueldo(usuario, { monto }) {
+  const fijos = await finanzas.listarFijos(usuario);
+  const sueldo = fijos.find((f) => f.tipo === 'ingreso' && /sueldo|salario/.test(sinAcentos(f.concepto)));
+  const mes = finanzas.mesActual();
+  if (sueldo) {
+    await finanzas.actualizarFijo(usuario, sueldo._id, { monto, desdeMes: mes });
+    return `Listo: ${sueldo.concepto} queda en ${plata(monto)} desde ${nombreDelMes(mes)} (antes ${plata(sueldo.monto)}). Los meses anteriores conservan el monto viejo.`;
+  }
+  await finanzas.crearFijo(usuario, { tipo: 'ingreso', concepto: 'Sueldo', monto, categoria: 'Ingresos' });
+  return `Listo: cargué tu sueldo de ${plata(monto)} como ingreso fijo. Cuenta solo todos los meses; si un mes cobrás otro monto, decime "cobré 1.900.000 del sueldo".`;
+}
+
+/** Calcula el aumento y lo deja esperando tu OK en la conversación. */
+async function proponerAumento(usuario, { porcentaje, que, desde, desdeMes = '' }, c) {
+  const ingresos = (await finanzas.listarFijos(usuario)).filter((f) => f.tipo === 'ingreso' && f.activo !== false);
+  if (!ingresos.length) return 'No tengo tu sueldo cargado. Decime "mi sueldo es 1.800.000" (o cargalo en Finanzas → Ingresos y gastos fijos, tipo Ingreso) y después pedime el aumento.';
+  const q = sinAcentos(que || '').replace(/^(?:el|la|mi)\s+/, '');
+  let f = q ? ingresos.find((x) => sinAcentos(x.concepto).includes(q) || q.includes(sinAcentos(x.concepto))) : null;
+  if (!f && !q) f = ingresos.length === 1 ? ingresos[0] : ingresos.find((x) => /sueldo|salario/.test(sinAcentos(x.concepto)));
+  if (!f) return `¿En cuál? Tenés estos ingresos fijos: ${ingresos.map((x) => x.concepto).join(', ')}. Decime, por ejemplo, "aumento del ${String(porcentaje).replace('.', ',')}% en ${ingresos[0].concepto}".`;
+  const mes = desdeMes || mesDesde(desde);
+  const anterior = finanzas.montoEn(f, mes);
+  const nuevo = Math.round(anterior * (1 + porcentaje / 100));
+  if (c) await db.plataforma.letiConversaciones.update(c._id, { pendienteFinanzas: { tipo: 'aumento', fijoId: String(f._id), concepto: f.concepto, porcentaje, anterior, nuevo, desde: mes, cuando: new Date() } });
+  return `Con un ${String(porcentaje).replace('.', ',')} % de aumento, **${f.concepto}** pasa de ${plata(anterior)} a **${plata(nuevo)}** (+${plata(nuevo - anterior)} por mes), desde ${nombreDelMes(mes)}.\n\n¿Lo guardo? Respondé **"sí"**, o corregí el monto si no da exacto: "quedó en 1.850.000".`;
+}
+
+/**
+ * Respuesta a un aumento que espera tu OK: "sí" lo guarda, "quedó en X" guarda X, "no" lo descarta.
+ * Devuelve el texto de Leti, o null si el mensaje no tiene que ver (y el pendiente se descarta).
+ */
+export async function responderPendiente(usuario, c, contenido) {
+  const p = c?.pendienteFinanzas;
+  if (!p) return null;
+  const limpiar = () => db.plataforma.letiConversaciones.update(c._id, { pendienteFinanzas: null });
+  if (Date.now() - new Date(p.cuando) > 30 * 60e3) { await limpiar(); return null; }
+  const t = sinAcentos(String(contenido).trim().replace(/^(?:let[iyí][\s,:]+)/i, '')).replace(/[¿?¡!.]+/g, '').trim();
+  const guardar = async (monto) => {
+    await finanzas.actualizarFijo(usuario, p.fijoId, { monto, desdeMes: p.desde });
+    await limpiar();
+    return `Guardado: ${p.concepto} queda en ${plata(monto)} desde ${nombreDelMes(p.desde)}. Los meses anteriores siguen con ${plata(p.anterior)}.`;
+  };
+  if (/^(?:si|sip|dale|ok|okey|confirmo|confirmado|correcto|perfecto|de\s+una|guardalo|aplicalo|hacelo|esta\s+bien|si\s*,?\s*(?:dale|guardalo|confirmo))$/.test(t)) return guardar(p.nuevo);
+  if (/^(?:no|cancela|cancelalo|dejalo|olvidalo|no\s+lo\s+guardes)$/.test(t)) { await limpiar(); return 'Listo, no cambié nada.'; }
+  // "no, fue 3%": recalcula y vuelve a preguntar
+  const otroPct = /^(?:no\s*,?\s*)?(?:fue\s+(?:un|de)?\s*|era\s+(?:un|de)?\s*|es\s+(?:un|de)?\s*)?(\d+(?:[.,]\d+)?)\s*(?:%|por\s*ciento)$/.exec(t);
+  if (otroPct) return proponerAumento(usuario, { porcentaje: Number(otroPct[1].replace(',', '.')), que: p.concepto, desdeMes: p.desde }, c);
+  // "quedó en 1.850.000", "no, son 1.845.500", "1.850.000"
+  const otroMonto = new RegExp(String.raw`^(?:no\s*,?\s*)?(?:(?:quedo|queda|quedaria|es|son|fue|fueron|cobro|cobre|cobrare|sera)\s+(?:en\s+|de\s+)?)?${MONTO}$`).exec(t);
+  if (otroMonto) {
+    const monto = leerMonto(otroMonto[1], otroMonto[2] || '');
+    if (monto > 0) return guardar(monto);
+  }
+  await limpiar();
+  return null;
 }

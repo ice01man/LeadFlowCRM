@@ -145,9 +145,15 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // Finanzas: "gasté 15000 en el super", "¿cómo vengo este mes?" se resuelven por código.
+  // Primero, si había un aumento esperando tu OK ("sí", "quedó en 1.850.000", "no")
+  const respuestaPendiente = await letiFinanzas.responderPendiente(usuario, c, contenido);
+  if (respuestaPendiente) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: respuestaPendiente, estado: 'listo', accion: 'finanzas' });
+    return;
+  }
   const pedidoFin = letiFinanzas.interpretar(contenido);
   if (pedidoFin) {
-    const texto = await letiFinanzas.atender(usuario, pedidoFin);
+    const texto = await letiFinanzas.atender(usuario, pedidoFin, c);
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'finanzas' });
     return;
   }
@@ -337,7 +343,8 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto');
+  const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+    || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId))?.pendienteFinanzas); // respuesta a un aumento
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);

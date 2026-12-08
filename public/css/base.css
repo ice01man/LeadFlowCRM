@@ -834,3 +834,13 @@ label.en-linea { margin: 0 0 0 8px; }
 @media (max-width: 600px) {
   .leti-pantalla.sin-lateral { height: calc(100dvh - 232px); min-height: 320px; margin-top: 8px; }
 }
+
+/* Finanzas: fijos con Editar, ingresos fijos y edición de movimientos */
+.lista-fijos li { grid-template-columns: auto 1fr auto auto auto; }
+.lista-fijos li.editando { grid-template-columns: 1fr; gap: 6px; padding: 6px 0; }
+.editar-fijo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
+.editar-fijo input { margin: 0; width: auto; max-width: 170px; }
+.acciones-fila { display: inline-flex; gap: 10px; justify-content: flex-end; }
+tr.editando input, tr.editando select { margin: 0; width: 100%; min-width: 0; }
+@media (min-width: 760px) { .fila-alta.fijos { grid-template-columns: 110px 1.6fr 1fr 1.3fr auto; } }
+.boton-texto { flex: none; width: auto; margin: 0; padding: 0; min-height: 0; background: none; border: 0; color: var(--acento, var(--texto)); font-size: .78rem; font-weight: 600; text-decoration: underline; cursor: pointer; }

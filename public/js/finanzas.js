@@ -50,34 +50,100 @@ function categorias() {
   }));
 }
 
+// Monto de un fijo en el mes que se está viendo (los cambios valen desde su mes)
+function montoEnMes(f) {
+  const h = (f.historial?.length ? [...f.historial] : [{ desde: '0000-00', monto: f.monto }]).sort((a, b) => a.desde.localeCompare(b.desde));
+  return (h.filter((x) => x.desde <= mes).at(-1) || h[0]).monto;
+}
+
+function editarFijo(f, li) {
+  const form = el('form', { class: 'editar-fijo' },
+    el('input', { name: 'monto', type: 'number', min: '0.01', step: 'any', value: String(montoEnMes(f)), required: true, 'aria-label': 'Monto nuevo' }),
+    el('label', { class: 'suave chico-texto' }, 'desde ', el('input', { name: 'desde', type: 'month', value: mes, required: true, 'aria-label': 'Desde qué mes' })),
+    el('button', { type: 'submit', class: 'chico' }, 'Guardar'),
+    el('button', { type: 'button', class: 'boton-texto' }, 'Cancelar'));
+  form.querySelector('button[type=button]').addEventListener('click', () => cargar());
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    conBoton(form.querySelector('button[type=submit]'), async () => {
+      const d = Object.fromEntries(new FormData(form));
+      await api('PUT', `/plataforma/finanzas/fijos/${f._id}`, { monto: Number(d.monto), desdeMes: d.desde });
+      aviso(`${f.concepto}: el monto nuevo vale desde ${nombreMes(d.desde)}.`);
+      await cargar();
+    });
+  });
+  li.replaceWith(el('li', { class: 'editando' }, el('span', { class: 'que' }, f.concepto), form));
+}
+
 function seccionFijos() {
-  const lista = el('ul', { class: 'lista-fijos' }, datos.fijos.length ? datos.fijos.map((f) => {
+  const orden = [...datos.fijos].sort((a, b) => (a.tipo === 'ingreso' ? 0 : 1) - (b.tipo === 'ingreso' ? 0 : 1));
+  const lista = el('ul', { class: 'lista-fijos' }, orden.length ? orden.map((f) => {
+    const ingreso = f.tipo === 'ingreso';
     const activo = el('input', { type: 'checkbox', checked: f.activo !== false, 'aria-label': `${f.concepto} activo` });
     activo.addEventListener('change', async () => { await api('PUT', `/plataforma/finanzas/fijos/${f._id}`, { activo: activo.checked }); await cargar(); });
     const borrar = el('button', { type: 'button', class: 'enlace leti-borrar' }, 'Borrar');
     borrar.addEventListener('click', () => conBoton(borrar, async () => {
-      if (!confirm(`¿Borrar el gasto fijo "${f.concepto}"?`)) return;
+      if (!confirm(`¿Borrar "${f.concepto}"? Desaparece de todos los meses. Si solo terminó, mejor destildalo o cambiale el monto.`)) return;
       await api('DELETE', `/plataforma/finanzas/fijos/${f._id}`);
       await cargar();
     }));
-    return el('li', { class: f.activo === false ? 'inactivo' : '' }, activo, el('span', { class: 'que' }, f.concepto, el('span', { class: 'suave' }, ` · ${f.categoria}`)), el('span', { class: 'num' }, plata(f.monto, f.moneda)), borrar);
-  }) : el('li', { class: 'suave' }, 'Sin gastos fijos cargados.'));
-  const form = el('form', { class: 'fila-alta' },
-    el('input', { name: 'concepto', placeholder: 'Ej.: Alquiler', required: true, maxlength: '120', 'aria-label': 'Concepto' }),
+    const editar = el('button', { type: 'button', class: 'boton-texto' }, 'Editar');
+    const monto = montoEnMes(f);
+    const h = (f.historial || []).slice().sort((a, b) => a.desde.localeCompare(b.desde));
+    const previo = h.filter((x) => x.desde <= mes).at(-2);
+    const li = el('li', { class: f.activo === false ? 'inactivo' : '' }, activo,
+      el('span', { class: 'que' }, f.concepto, el('span', { class: 'suave' }, ` · ${ingreso ? 'ingreso' : f.categoria}`),
+        previo ? el('span', { class: 'suave chico-texto' }, ` (antes ${plata(previo.monto, f.moneda)})`) : null),
+      el('span', { class: `num ${ingreso ? 'texto-ganado' : ''}` }, `${ingreso ? '+ ' : ''}${plata(monto, f.moneda)}`), editar, borrar);
+    editar.addEventListener('click', () => editarFijo(f, li));
+    return li;
+  }) : el('li', { class: 'suave' }, 'Sin fijos cargados.'));
+  const tipo = el('select', { name: 'tipo', 'aria-label': 'Gasto o ingreso' }, el('option', { value: 'gasto' }, 'Gasto'), el('option', { value: 'ingreso' }, 'Ingreso'));
+  const categoria = selectorCategoria('Vivienda');
+  tipo.addEventListener('change', () => { categoria.disabled = tipo.value === 'ingreso'; });
+  const form = el('form', { class: 'fila-alta fijos' },
+    tipo,
+    el('input', { name: 'concepto', placeholder: 'Ej.: Alquiler, Sueldo', required: true, maxlength: '120', 'aria-label': 'Concepto' }),
     el('input', { name: 'monto', type: 'number', min: '1', step: 'any', placeholder: 'Monto', required: true, 'aria-label': 'Monto' }),
-    selectorCategoria('Vivienda'),
+    categoria,
     el('button', { type: 'submit', class: 'chico' }, 'Agregar'));
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     conBoton(form.querySelector('button'), async () => {
       const d = Object.fromEntries(new FormData(form));
-      await api('POST', '/plataforma/finanzas/fijos', { concepto: d.concepto, monto: Number(d.monto), categoria: d.categoria });
-      aviso('Gasto fijo agregado.');
+      await api('POST', '/plataforma/finanzas/fijos', { tipo: tipo.value, concepto: d.concepto, monto: Number(d.monto), categoria: tipo.value === 'ingreso' ? 'Ingresos' : d.categoria });
+      aviso(tipo.value === 'ingreso' ? 'Ingreso fijo agregado.' : 'Gasto fijo agregado.');
       await cargar();
     });
   });
-  return el('section', { class: 'seccion' }, el('h2', {}, 'Gastos fijos'),
-    el('p', { class: 'sub' }, 'Cuentan todos los meses mientras estén tildados. Si cargás el pago con otro monto, se usa lo que pagaste.'), lista, form);
+  return el('section', { class: 'seccion' }, el('h2', {}, 'Ingresos y gastos fijos'),
+    el('p', { class: 'sub' }, 'Cuentan todos los meses mientras estén tildados. Con "Editar" cambiás el monto desde un mes (un aumento): los meses anteriores conservan el monto viejo. Si cargás el pago o el cobro con otro monto, ese mes vale lo real.'), lista, form);
+}
+
+/** Fila para corregir un movimiento: fecha, concepto, categoría y monto. */
+function editarMovimiento(m) {
+  const id = `editar-${m._id}`;
+  const form = el('form', { id });
+  const campos = [
+    el('input', { form: id, name: 'fecha', type: 'date', value: fechaInput(new Date(m.fecha)), required: true, 'aria-label': 'Fecha' }),
+    el('input', { form: id, name: 'concepto', value: m.concepto, required: true, maxlength: '120', 'aria-label': 'Concepto' }),
+    m.tipo === 'gasto' ? selectorCategoria(m.categoria) : el('span', { class: 'suave' }, 'Ingresos'),
+    el('input', { form: id, name: 'monto', type: 'number', min: '0.01', step: 'any', value: String(m.monto), required: true, 'aria-label': 'Monto' }),
+  ];
+  if (m.tipo === 'gasto') campos[2].setAttribute('form', id);
+  const guardar = el('button', { type: 'submit', form: id, class: 'chico' }, 'Guardar');
+  const cancelar = el('button', { type: 'button', class: 'boton-texto' }, 'Cancelar');
+  cancelar.addEventListener('click', () => cargar());
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    conBoton(guardar, async () => {
+      const d = Object.fromEntries(new FormData(form));
+      await api('PUT', `/plataforma/finanzas/movimientos/${m._id}`, { fecha: d.fecha, concepto: d.concepto, monto: Number(d.monto), ...(d.categoria ? { categoria: d.categoria } : {}) });
+      aviso('Movimiento corregido.');
+      await cargar();
+    });
+  });
+  return el('tr', { class: 'editando' }, el('td', {}, form, campos[0]), el('td', {}, campos[1]), el('td', { class: 'col-categoria' }, campos[2]), el('td', { class: 'num' }, campos[3]), el('td', { class: 'num' }, el('span', { class: 'acciones-fila' }, guardar, cancelar)));
 }
 
 function seccionMovimientos() {
@@ -109,20 +175,25 @@ function seccionMovimientos() {
   const filas = datos.movimientos.map((m) => {
     let accion = el('span', { class: 'suave chico-texto' }, m.origen === 'cobro' ? 'desde Cobros' : '');
     const deTarjeta = m.origen === 'tarjeta' ? el('span', { class: 'etiqueta' }, 'Resumen') : null;
+    let fila;
     if (m.origen !== 'cobro') {
-      accion = el('button', { type: 'button', class: 'enlace leti-borrar' }, 'Borrar');
-      accion.addEventListener('click', () => conBoton(accion, async () => {
+      const borrar = el('button', { type: 'button', class: 'enlace leti-borrar' }, 'Borrar');
+      borrar.addEventListener('click', () => conBoton(borrar, async () => {
         if (!confirm(`¿Borrar "${m.concepto}"?`)) return;
         await api('DELETE', `/plataforma/finanzas/movimientos/${m._id}`);
         await cargar();
       }));
+      const editar = el('button', { type: 'button', class: 'boton-texto' }, 'Editar');
+      editar.addEventListener('click', () => fila.replaceWith(editarMovimiento(m)));
+      accion = el('span', { class: 'acciones-fila' }, editar, borrar);
     }
-    return el('tr', {},
+    fila = el('tr', {},
       el('td', {}, fecha(m.fecha)),
       el('td', {}, m.concepto, m.origen === 'leti' ? el('span', { class: 'etiqueta' }, 'Leti') : deTarjeta),
       el('td', { class: 'col-categoria' }, m.categoria, m.tipo === 'gasto' && m.naturaleza === 'fijo' ? el('span', { class: 'suave' }, ' · fijo') : null),
       el('td', { class: `num monto-mov ${m.tipo === 'ingreso' ? 'texto-ganado' : ''}` }, `${m.tipo === 'ingreso' ? '+' : '−'} ${plata(m.monto, m.moneda)}`),
       el('td', { class: 'num' }, accion));
+    return fila;
   });
   return el('section', { class: 'seccion' }, el('h2', {}, `Movimientos de ${nombreMes(mes)}`), form,
     filas.length ? el('div', { class: 'tabla-scroll' }, el('table', {},
