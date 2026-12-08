@@ -7,6 +7,7 @@ import * as musica from './musica.js';
 import * as recuerdos from './letiRecuerdos.js';
 import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
+import * as excel from './finanzasExcel.js';
 import * as letiCRM from './letiCRM.js';
 import * as letiPC from './letiPC.js';
 import * as diagnostico from './letiDiagnostico.js';
@@ -379,6 +380,17 @@ export async function adjuntar(usuario, body = {}) {
   if (!bytes.length) throw badRequest('El archivo está vacío.');
   if (bytes.length > MAX_DOC) throw badRequest('El archivo es muy grande (máximo 10 MB).');
   if (ext === 'pdf' && bytes.subarray(0, 5).toString() !== '%PDF-') throw badRequest('El archivo no es un PDF.');
+  // Una planilla de gastos (hoja por mes) va a Finanzas, no a la biblioteca: Leti te muestra qué leyó y espera tu OK
+  const planilla = ext === 'xlsx' && (usuario.esSuperadmin || usuario.rol === 'superadmin') ? excel.planilla(bytes) : null;
+  if (planilla) {
+    const c = body.conversacionId ? await propia(usuario, body.conversacionId)
+      : await db.plataforma.letiConversaciones.create({ usuarioId: usuario.id, titulo: `📎 ${nombre}`.slice(0, 60), ultimaActividad: new Date() });
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: `📎 ${nombre}`, estado: 'listo' });
+    const texto = await letiFinanzas.ofrecerPlanilla(c, planilla);
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'finanzas' });
+    await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
+    return conversacion(usuario, c._id);
+  }
   await nodoConfigurado();
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);

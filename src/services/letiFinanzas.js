@@ -4,6 +4,7 @@ import * as finanzas from './finanzas.js';
 import * as resumenes from './finanzasTarjeta.js';
 import * as consejos from './finanzasConsejos.js';
 import { db } from '../store/index.js';
+import * as excel from './finanzasExcel.js';
 
 const plata = (monto, moneda = 'ARS') => new Intl.NumberFormat('es-AR', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(monto || 0);
 const sinAcentos = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -232,6 +233,7 @@ export async function responderPendiente(usuario, c, contenido) {
   const limpiar = () => db.plataforma.letiConversaciones.update(c._id, { pendienteFinanzas: null });
   if (Date.now() - new Date(p.cuando) > 30 * 60e3) { await limpiar(); return null; }
   const t = sinAcentos(String(contenido).trim().replace(/^(?:let[iyí][\s,:]+)/i, '')).replace(/[¿?¡!.]+/g, '').trim();
+  if (p.tipo === 'excel') return responderExcel(usuario, c, p, t, limpiar);
   const guardar = async (monto) => {
     await finanzas.actualizarFijo(usuario, p.fijoId, { monto, desdeMes: p.desde });
     await limpiar();
@@ -247,6 +249,71 @@ export async function responderPendiente(usuario, c, contenido) {
   if (otroMonto) {
     const monto = leerMonto(otroMonto[1], otroMonto[2] || '');
     if (monto > 0) return guardar(monto);
+  }
+  await limpiar();
+  return null;
+}
+
+
+// ---------- Planilla de Excel por el chat ----------
+
+const nMeses = (n) => `${n} ${n === 1 ? 'mes' : 'meses'}`;
+const MESES_LARGO = (mes) => `${MESES_NOMBRE[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)}`;
+
+/** Texto con lo que leyó de la planilla y las categorías propuestas. */
+export function textoPlanilla(p) {
+  const actual = finanzas.mesActual();
+  const elegidos = p.meses.filter((m) => p.todos || m.mes < actual);
+  const suma = (lista, k) => lista.reduce((a, m) => a + m[k].reduce((s, x) => s + x.monto, 0), 0);
+  const conceptos = new Map();
+  for (const m of p.meses) for (const g of m.gastos) conceptos.set(excel.normalConcepto(g.concepto), g.concepto);
+  const porCat = new Map();
+  for (const [k, nombre] of conceptos) {
+    const cat = p.categorias[k] || excel.categoriaSugerida(nombre);
+    porCat.set(cat, [...(porCat.get(cat) || []), nombre]);
+  }
+  const enCurso = p.meses.filter((m) => m.mes >= actual);
+  return [`Es tu planilla de gastos: encontré **${nMeses(p.meses.length)}** (${MESES_LARGO(p.meses[0].mes)} a ${MESES_LARGO(p.meses.at(-1).mes)}).`,
+    `Cargaría ${nMeses(elegidos.length)}: entraron ${plata(suma(elegidos, 'ingresos'))} y se gastaron ${plata(suma(elegidos, 'gastos'))}.${!p.todos && enCurso.length ? ` Dejo afuera ${enCurso.map((m) => MESES_LARGO(m.mes)).join(', ')} (el mes en curso lo vas cargando acá).` : ''}`,
+    '', 'Las categorías que les pondría:', ...[...porCat].map(([cat, lista]) => `- **${cat}**: ${lista.join(', ')}`),
+    '', '¿La cargo en Finanzas? Respondé **"sí"**. También podés decirme "incluí el mes en curso", cambiar una categoría ("Inglés va en Educación") o "no".',
+    'Si un mes ya estaba importado, se reemplaza (no se duplica). Un mes importado queda como registro completo: ahí no se suman solos tus fijos.'].join('\n');
+}
+
+/** Leti recibió un .xlsx: si es una planilla de finanzas, la deja esperando tu OK. */
+export async function ofrecerPlanilla(c, meses) {
+  const p = { tipo: 'excel', meses, categorias: {}, todos: false, cuando: new Date() };
+  await db.plataforma.letiConversaciones.update(c._id, { pendienteFinanzas: p });
+  return textoPlanilla(p);
+}
+
+async function responderExcel(usuario, c, p, t, limpiar) {
+  const guardar = (cambios) => db.plataforma.letiConversaciones.update(c._id, { pendienteFinanzas: { ...p, ...cambios, cuando: new Date() } });
+  if (/^(?:si|sip|dale|ok|okey|confirmo|cargala|importala|subila|hacelo|de\s+una|si\s*,?\s*(?:dale|cargala))$/.test(t)) {
+    const actual = finanzas.mesActual();
+    const meses = p.meses.filter((m) => p.todos || m.mes < actual);
+    const r = await excel.importarMeses(usuario, meses, p.categorias);
+    await limpiar();
+    return `Listo: cargué ${nMeses(r.meses)} en Finanzas (${r.movimientos} movimientos${r.reemplazados ? `, reemplacé ${r.reemplazados} que ya estaban` : ''}). Los ves en Finanzas pasando de mes con ‹ ›, y ya cuentan para "¿cómo vengo?" y las recomendaciones.`;
+  }
+  if (/^(?:no|cancela|dejalo|olvidalo|no\s+la\s+cargues)$/.test(t)) { await limpiar(); return 'Listo, no cargué nada.'; }
+  if (/^(?:inclui|incluime|carga|cargala\s+con|suma)\s+(?:tambien\s+)?(?:el\s+mes\s+(?:en\s+curso|actual)|todos(?:\s+los\s+meses)?|diciembre|este\s+mes)|^todos(?:\s+los\s+meses)?$/.test(t)) {
+    await guardar({ todos: true });
+    return textoPlanilla({ ...p, todos: true });
+  }
+  // "Inglés va en Educación", "ANSES en Préstamos"
+  const x = /^(.+?)\s+(?:va|van|ponelo|ponela|ponelos|pasalo|pasala)?\s*(?:en|a)\s+(.+)$/.exec(t);
+  if (x) {
+    const cat = finanzas.CATEGORIAS.find((k) => sinAcentos(k) === x[2].trim() && k !== 'Ingresos');
+    const conceptos = new Map();
+    for (const m of p.meses) for (const g of m.gastos) conceptos.set(excel.normalConcepto(g.concepto), g.concepto);
+    const quien = [...conceptos.keys()].filter((k) => sinAcentos(k) === x[1].trim() || sinAcentos(k).includes(x[1].trim()));
+    if (cat && quien.length) {
+      const categorias = { ...p.categorias, ...Object.fromEntries(quien.map((k) => [k, cat])) };
+      await guardar({ categorias });
+      return textoPlanilla({ ...p, categorias });
+    }
+    if (!cat && quien.length) return `No tengo la categoría "${x[2]}". Las que hay: ${finanzas.CATEGORIAS.filter((k) => k !== 'Ingresos').join(', ')}.`;
   }
   await limpiar();
   return null;

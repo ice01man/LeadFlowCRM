@@ -192,6 +192,7 @@ export async function vistaPrevia(usuario, { archivo } = {}) {
   };
 }
 
+export const normalConcepto = normal;
 const mesDe = (d) => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().slice(0, 7);
 
 /**
@@ -199,7 +200,16 @@ const mesDe = (d) => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().
  * Un mes importado es el registro completo de ese mes: ahí no se suman solos los fijos de LeadFlow.
  */
 export async function importar(usuario, { archivo, meses: elegidos = [], categorias = {} } = {}) {
-  const meses = leerArchivo(archivo).filter((m) => elegidos.includes(m.mes));
+  return importarMeses(usuario, leerArchivo(archivo).filter((m) => elegidos.includes(m.mes)), categorias);
+}
+
+/** Planilla de finanzas desde los bytes de un .xlsx (para Leti): los meses leídos, o null si no es una. */
+export function planilla(buf) {
+  try { const m = interpretar(leerXlsx(buf)); return m.length ? m : null; } catch { return null; }
+}
+
+/** Importa meses ya leídos ([{ mes, ingresos, gastos }]) con las categorías elegidas ({ concepto normalizado: categoría }). */
+export async function importarMeses(usuario, meses, categorias = {}) {
   if (!meses.length) throw badRequest('Elegí al menos un mes para importar.');
   const cat = (concepto) => {
     const c = categorias[normal(concepto)] ?? categorias[concepto];
