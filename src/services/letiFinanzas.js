@@ -2,6 +2,7 @@
 // la granja") y responder cómo viene el mes. Todo por código: las cuentas no pasan por la IA.
 import * as finanzas from './finanzas.js';
 import * as resumenes from './finanzasTarjeta.js';
+import * as consejos from './finanzasConsejos.js';
 
 const plata = (monto, moneda = 'ARS') => new Intl.NumberFormat('es-AR', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(monto || 0);
 const sinAcentos = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -46,9 +47,17 @@ const INGRESO = new RegExp(String.raw`^(?:cobre|me\s+pagaron|entraron|entro|ingr
 
 /** Pedidos de finanzas reconocidos por código. */
 export function interpretar(textoOriginal = '') {
-  const original = String(textoOriginal).trim().replace(/^(?:let[iyí][\s,:]+)/i, '').replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
+  const original = String(textoOriginal).trim().replace(/^(?:(?:let[iyí]|hola|che|buen(?:os|as)?\s+(?:d[ií]as?|tardes|noches)|buenas)[\s,:.!]+)+/i, '').replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
   const t = sinAcentos(original);
   if (!t || t.length > 160) return null;
+  // Plan de pagos: "plan de pagos con 1.500.000 por mes", "si pago 2 millones por mes, ¿cuándo salgo?"
+  const plan = new RegExp(String.raw`^(?:arma(?:me)?\s+(?:un\s+)?)?plan\s+(?:de\s+pagos?|para\s+(?:pagar|salir\s+de|bajar|cancelar)\s+(?:las\s+|mis\s+)?(?:deudas?|tarjetas))(?:\s+(?:con|pagando|de)\s+${MONTO}(?:\s+(?:por|al|cada)\s+mes|\s+mensuales?)?)?$|^(?:si\s+)?(?:pago|puedo\s+pagar|pagando)\s+${MONTO}\s+(?:por|al|cada)\s+mes(?:\s*,?\s*(?:cuando|en\s+cuanto(?:\s+tiempo)?)\s+(?:salgo|termino|cancelo|pago\s+todo)(?:\s+de\s+(?:las\s+)?(?:deudas?|tarjetas))?)?$`).exec(t);
+  if (plan) {
+    const g = plan.slice(1).filter((x) => x !== undefined);
+    const monto = g.length ? leerMonto(g[0], g[1] || '') : null;
+    return { tipo: 'recomendaciones', presupuesto: monto && monto > 0 ? monto : null };
+  }
+  if (/^(?:(?:dame|haceme|quiero|necesito|tenes)\s+)?(?:unas?\s+|algunas?\s+)?(?:recomendaciones?|consejos?|sugerencias?|ideas?)\s+(?:para|con|sobre|de)\s+(?:mejorar\s+|ordenar\s+)?(?:mis\s+|las\s+)?(?:finanzas|tarjetas|deudas?|plata|cuentas|gastos)|^(?:como|que\s+hago\s+para)\s+(?:mejoro|mejorar|ordeno|ordenar|bajo|bajar|reduzco|reducir|salgo\s+de|salir\s+de|pago|pagar)\s+(?:mis\s+|las\s+)?(?:finanzas|deudas?|tarjetas)|^(?:analiza(?:me)?|revisa(?:me)?)\s+(?:mis\s+|las\s+)?(?:tarjetas|resumenes|finanzas|deudas)|^que\s+(?:hago|me\s+recomendas|me\s+aconsejas)\s+con\s+(?:mis\s+|las\s+)?(?:tarjetas|deudas?|finanzas)|^(?:como\s+(?:estoy|vengo|ando)\s+con\s+(?:las\s+|mis\s+)?(?:tarjetas|deudas?))|^ayuda(?:me)?\s+(?:a\s+mejorar\s+|con\s+)?(?:mis\s+|las\s+)?(?:finanzas|tarjetas|deudas?)/.test(t)) return { tipo: 'recomendaciones', presupuesto: null };
   if (/^(?:como|que\s+tal)\s+(?:vengo|voy|estoy|vienen?\s+(?:mis\s+)?(?:finanzas|cuentas|gastos))(?:\s+(?:este|el)\s+mes|\s+con\s+(?:la\s+)?plata|\s+de\s+plata|\s+con\s+los\s+gastos)?$|^(?:mis\s+)?finanzas(?:\s+del\s+mes)?$|^resumen\s+(?:de\s+)?(?:mis\s+)?(?:finanzas|gastos|plata|cuentas)(?:\s+del\s+mes)?$|^cuanto\s+(?:gaste|llevo\s+gastado)\s+(?:este\s+mes|en\s+el\s+mes)$/.test(t)) return { tipo: 'resumen' };
   const enQue = /^cuanto\s+(?:gaste|llevo\s+gastado|gastamos)\s+(?:en|de)\s+(.+?)(?:\s+este\s+mes|\s+en\s+el\s+mes)?$/.exec(t);
   if (enQue) return { tipo: 'consulta', que: enQue[1] };
@@ -93,6 +102,7 @@ const nombreMes = (mes) => new Intl.DateTimeFormat('es-AR', { month: 'long', tim
 
 /** Ejecuta el pedido y devuelve la respuesta de Leti. */
 export async function atender(usuario, pedido) {
+  if (pedido.tipo === 'recomendaciones') return consejos.recomendar(usuario, { presupuesto: pedido.presupuesto });
   if (pedido.tipo === 'gasto' || pedido.tipo === 'ingreso') {
     const fijos = await finanzas.listarFijos(usuario);
     const fijo = pedido.tipo === 'gasto' && fijos.find((f) => f.activo !== false && sinAcentos(pedido.concepto).includes(sinAcentos(f.concepto)));
@@ -133,8 +143,9 @@ export async function atender(usuario, pedido) {
 }
 
 /** Para preguntas abiertas de plata ("¿me alcanza para…?"): resumen en texto para la IA. */
-export const PREGUNTA_ABIERTA = /\b(?:plata|finanzas|gastos?|ahorr\w*|presupuesto|ingresos?|sueldo|me\s+alcanza|deudas?|cuotas?)\b/;
+export const PREGUNTA_ABIERTA = /\b(?:plata|finanzas|gastos?|ahorr\w*|presupuesto|ingresos?|sueldo|me\s+alcanza|deudas?|cuotas?|tarjetas?|resumen(?:es)?)\b/;
 export async function contexto(usuario) {
   const r = await finanzas.resumen(usuario);
-  return textoResumen(r).replace(/\*\*/g, '');
+  const tarjetas = await consejos.contextoTarjetas(usuario);
+  return `${textoResumen(r).replace(/\*\*/g, '')}${tarjetas ? `\n${tarjetas}` : ''}`;
 }

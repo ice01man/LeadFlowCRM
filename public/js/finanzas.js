@@ -134,7 +134,7 @@ function seccionMovimientos() {
 const CAMPOS = [
   ['saldoAnterior', 'Saldo anterior'], ['pagos', 'Pagos'], ['consumos', 'Consumos del período'],
   ['interesesFinanciacion', 'Intereses de financiación'], ['interesesPunitorios', 'Intereses punitorios'],
-  ['comisiones', 'Comisiones y cargos'], ['iva', 'IVA'], ['sellos', 'Impuesto de sellos'],
+  ['comisiones', 'Comisiones y cargos'], ['iva', 'IVA'], ['ivaPlanes', 'IVA de planes en cuotas'], ['sellos', 'Impuesto de sellos'],
   ['percepciones', 'Percepciones (consumos en dólares)'], ['saldoActual', 'Total a pagar'], ['pagoMinimo', 'Pago mínimo'],
 ];
 const CAMPOS_USD = [['saldoAnterior', 'Saldo anterior U$S'], ['pagos', 'Pagos U$S'], ['consumos', 'Consumos U$S'], ['saldoActual', 'Total a pagar U$S']];
@@ -202,7 +202,7 @@ function tarjetaResumen(r) {
     return caja;
   }
   const m = r.montos || {};
-  const costos = ['interesesFinanciacion', 'interesesPunitorios', 'comisiones', 'iva', 'sellos', 'percepciones'].reduce((a, k) => a + (m[k] || 0), 0);
+  const costos = ['interesesFinanciacion', 'interesesPunitorios', 'comisiones', 'iva', 'ivaPlanes', 'sellos', 'percepciones'].reduce((a, k) => a + (m[k] || 0), 0);
   const cifra = (valor, que) => el('div', { class: 'cifra-tarjeta' }, el('strong', {}, valor), el('span', { class: 'suave' }, que));
   const cargarEn = (modo, texto) => {
     const b = el('button', { type: 'button', class: modo === 'total' ? 'chico' : 'secundario chico' }, texto);

@@ -14,6 +14,7 @@ export const CAMPOS = [
   ['interesesPunitorios', 'Intereses punitorios'],
   ['comisiones', 'Comisiones y cargos'],
   ['iva', 'IVA'],
+  ['ivaPlanes', 'IVA de planes en cuotas (Plan V y similares)'],
   ['sellos', 'Impuesto de sellos'],
   ['percepciones', 'Percepciones e impuestos sobre consumos en dólares'],
   ['saldoActual', 'Saldo actual (total a pagar)'],
@@ -57,21 +58,22 @@ const REGLAS = [
   ['saldoActual', /SALDO\s+ACTUAL|TOTAL\s+A\s+PAGAR|SALDO\s+A\s+PAGAR|SALDO\s+TOTAL/],
   ['pagoMinimo', /PAGO\s+MINIMO/],
   ['pagos', /SU\s+PAGO|PAGO\s+EN\s+(?:PESOS|DOLARES)|^\s*\d{1,2}[\s/.-]\S+[\s/.-]\d{2,4}\s+PAGO\b|\bPAGOS?\s+(?:RECIBIDOS?|REALIZADOS?)/],
-  ['consumos', /TOTAL\s+(?:DE\s+)?CONSUMOS|CONSUMOS\s+DEL\s+(?:MES|PERIODO)|TOTAL\s+CONSUMOS\s+DE/],
+  ['consumos', /TOTAL\s+(?:DE\s+)?CONSUMOS?|CONSUMOS?\s+DEL\s+(?:MES|PERIODO)|TOTAL\s+CONSUMOS\s+DE/],
   ['interesesPunitorios', /PUNITORIO/],
   ['interesesFinanciacion', /INTERES(?:ES)?\s+(?:DE\s+)?FINANC|INTERES(?:ES)?\s+COMPENSATORIO|INTERESES\s+POR\s+FINANCIACION/],
-  ['percepciones', /PERCEP|RG\s?\.?\s?(?:5617|5272|4815|3819|5463)|DB\.?\s?RG|IIBB|IMP\.?\s+PAIS|IMPUESTO\s+PAIS|GANANCIAS/],
+  ['percepciones', /PERCEP|RG\s?\.?\s?(?:5617|5272|4815|3819|5463|4240)|DB\.?\s?RG|IIBB|IMP\.?\s+PAIS|IMPUESTO\s+PAIS|GANANCIAS/],
+  ['ivaPlanes', /(?:\bIVA\b|I\.V\.A).*\bPLAN\b/],
   ['iva', /\bIVA\b|I\.V\.A/],
   ['sellos', /SELLOS/],
   ['comisiones', /COMISION|MANTENIMIENTO|RENOVACION|CARGO\s+(?:POR|ADMINISTRATIVO)|CARGOS?\s+FIJOS?|SERVICIO\s+DE\s+CUENTA|ADMINISTRACION\s+DE\s+CUENTA/],
 ];
 // Estos se suman (puede haber varias líneas); los demás toman la primera aparición.
-const SUMAN = new Set(['pagos', 'interesesFinanciacion', 'interesesPunitorios', 'percepciones', 'iva', 'sellos', 'comisiones']);
+const SUMAN = new Set(['pagos', 'interesesFinanciacion', 'interesesPunitorios', 'percepciones', 'iva', 'ivaPlanes', 'sellos', 'comisiones']);
 const RE_FECHAS = [
   ['cierreAnterior', /CIERRE\s+ANTERIOR/],
   ['vencimientoAnterior', /(?:VENCIMIENTO|VTO\.?)\s+ANTERIOR/],
-  ['cierre', /CIERRE\s+ACTUAL|FECHA\s+DE\s+CIERRE|\bCIERRE\b(?!\s+ANTERIOR)(?!\s+PROXIMO)/],
-  ['vencimiento', /(?:VENCIMIENTO|VTO\.?)\s+ACTUAL|FECHA\s+DE\s+VENCIMIENTO|\bVENCIMIENTO\b(?!\s+ANTERIOR)(?!\s+PROXIMO)/],
+  ['cierre', /CIERRE\s+ACTUAL|FECHA\s+DE\s+CIERRE|ESTADO\s+DE\s+CUENTA\s+AL|(?<!PROXIMO\s{0,3})\bCIERRE\b(?!\s+ANTERIOR)(?!\s+PROXIMO)/],
+  ['vencimiento', /(?:VENCIMIENTO|VTO\.?)\s+ACTUAL|FECHA\s+DE\s+VENCIMIENTO|(?<!PROXIMO\s{0,3})\bVENCIMIENTO\b(?!\s+ANTERIOR)(?!\s+PROXIMO)/],
 ];
 
 /** Detecta la marca y el banco por el texto. */
@@ -81,11 +83,49 @@ function marcaYBanco(t) {
   return { marca, banco: bancos.find(([, re]) => re.test(t))?.[0] || '' };
 }
 
+const NOMBRES_MES = { ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6, JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, SETIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12 };
+const MES_ANIO = /\b(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\s*[-/]\s*(\d{2,4})\b/g;
+/**
+ * "Cuotas a vencer": una línea con los meses (Diciembre/26, Enero-27…) y abajo los importes, en el mismo orden.
+ * Devuelve [{ mes: '2026-12', monto }] (sin los que dan 0).
+ */
+function leerCuotasAVencer(lineas) {
+  const inicio = lineas.findIndex((l) => /CUOTAS\s+A\s+VENCER/.test(l));
+  if (inicio < 0) return [];
+  for (let i = inicio; i < Math.min(lineas.length, inicio + 4); i++) {
+    const meses = [...lineas[i].matchAll(MES_ANIO)].map((m) => {
+      const anio = Number(m[2]) < 100 ? 2000 + Number(m[2]) : Number(m[2]);
+      return `${anio}-${String(NOMBRES_MES[m[1]]).padStart(2, '0')}`;
+    });
+    if (meses.length < 2) continue;
+    const fila = lineas.slice(i + 1, i + 3).find((l) => montosDe(l).length >= 2);
+    if (!fila) return [];
+    const montos = montosDe(fila);
+    const cuotas = meses.slice(0, montos.length).map((mes, j) => ({ mes, monto: Math.abs(montos[j]) })).filter((c) => c.monto > 0);
+    // "A partir de Junio/27 $1.704.608,60": lo que queda después; se reparte en cuotas iguales a la última
+    const despues = lineas.slice(i + 1, i + 5).map((l) => /A\s+PARTIR\s+DE\s+/.test(l) && [...l.matchAll(MES_ANIO)][0] && { m: [...l.matchAll(MES_ANIO)][0], monto: montosDe(l.replace(MES_ANIO, ' ')).at(-1) }).find(Boolean);
+    const ultima = cuotas.at(-1);
+    if (despues?.monto > 0 && ultima) {
+      const n = Math.max(1, Math.min(48, Math.round(despues.monto / ultima.monto)));
+      const anio = Number(despues.m[2]) < 100 ? 2000 + Number(despues.m[2]) : Number(despues.m[2]);
+      let mes = `${anio}-${String(NOMBRES_MES[despues.m[1]]).padStart(2, '0')}`;
+      for (let k = 0; k < n; k++) {
+        cuotas.push({ mes, monto: Math.round((despues.monto / n) * 100) / 100 });
+        const [a, mm] = mes.split('-').map(Number);
+        mes = new Date(Date.UTC(a, mm, 1)).toISOString().slice(0, 7);
+      }
+    }
+    return cuotas;
+  }
+  return [];
+}
+
 /** Lee el texto del resumen y devuelve { marca, banco, montos, usd, tasas, fechas, encontrados }. */
 export function leerResumen(texto) {
-  const lineas = sinAcentos(String(texto)).toUpperCase().split(/\r?\n/);
+  const originales = sinAcentos(String(texto)).split(/\r?\n/);
+  const lineas = originales.map((l) => l.toUpperCase());
   const montos = {}; const usd = {}; const tasas = {}; const fechas = {}; const encontrados = [];
-  for (const linea of lineas) {
+  for (const [i, linea] of lineas.entries()) {
     if (!linea.trim()) continue;
     // Tasas: "T.N.A. 81,000 %" · "TASA NOMINAL ANUAL ... 81,00" · "TEM 6,66%" · "T.N.A. PUNITORIOS 120,000%"
     for (const m of linea.matchAll(/T\.?\s?N\.?\s?A\.?(?![A-Z])|NOMINAL\s+ANUAL|T\.?\s?E\.?\s?M\.?(?![A-Z])|EFECTIVA\s+MENSUAL/g)) {
@@ -102,18 +142,27 @@ export function leerResumen(texto) {
       if (fechas[clave]) continue;
       const m = re.exec(linea);
       if (!m) continue;
-      const f = fechaAR(linea.slice(m.index + m[0].length, m.index + m[0].length + 40));
+      // La fecha va después de la etiqueta o, si es un encabezado de columnas, en la línea de abajo
+      const f = fechaAR(linea.slice(m.index + m[0].length, m.index + m[0].length + 40))
+        || (!/\d/.test(linea.slice(m.index, m.index + 40)) && fechaAR((lineas[i + 1] || '').slice(Math.max(0, m.index - 6), m.index + m[0].length + 6)));
       if (f) fechas[clave] = f;
     }
     if (/T\.?\s?N\.?\s?A|T\.?\s?E\.?\s?M|NOMINAL|EFECTIVA|C\.?F\.?T/.test(linea) && !/INTERES/.test(linea)) continue;
+    // Texto legal o explicativo ("la comisión por mantenimiento es de $11.495,00"): no son cargos del mes
+    const minusculas = (originales[i].match(/[a-z]/g) || []).length;
+    if (minusculas >= 20 && /\b(?:es de|la comision|usted|puede|abonando|vigente|siguiente)\b/i.test(originales[i])) continue;
     for (const [clave, re] of REGLAS) {
       if (!re.test(linea)) continue;
       if (clave === 'iva' && /PERCEP/.test(linea)) continue;
       if (clave === 'pagos' && /MINIMO/.test(linea)) continue;
       // Sin fechas, porcentajes ni bases entre paréntesis ("IIBB 2,00%( 480,00)")
-      const limpia = linea.replace(new RegExp(FECHA, 'g'), ' ').replace(/\([^)]*\)/g, ' ').replace(/\d+(?:,\d+)?\s?%/g, ' ');
-      const valores = montosDe(limpia);
+      const limpia = linea.replace(new RegExp(`${FECHA}(?![\\d,])`, 'g'), ' ').replace(/\([^)]*\)/g, ' ').replace(/\d+(?:,\d+)?\s?%/g, ' ');
+      let valores = montosDe(limpia).filter((n) => Math.abs(n) < 1e10); // sin números de referencia largos
       if (!valores.length) break;
+      // Impuestos con la base al lado ("DB IVA $ 21%  26.524,13  5.570,07  0,00"): el primero es la base
+      if (valores.length >= 3 && ['iva', 'ivaPlanes', 'percepciones', 'sellos'].includes(clave)) valores = valores.slice(1);
+      // Dos columnas en pesos con el mismo importe (detalle y total), sin dólares en la línea
+      if (valores.length === 2 && Math.abs(valores[0]) === Math.abs(valores[1]) && !/U\$S|USD|DOLAR/.test(linea)) valores = [valores[0]];
       const conDolares = /U\$S|USD|DOLAR/.test(linea);
       let pesos = valores[0];
       let dolares = valores.length > 1 ? valores[1] : null;
@@ -131,8 +180,9 @@ export function leerResumen(texto) {
     }
   }
   for (const k of Object.keys(montos)) montos[k] = Math.round(montos[k] * 100) / 100;
+  const cuotasAVencer = leerCuotasAVencer(lineas);
   for (const k of Object.keys(usd)) usd[k] = Math.round(usd[k] * 100) / 100;
-  return { ...marcaYBanco(lineas.join('\n')), montos, usd, tasas, fechas, encontrados: [...new Set(encontrados)] };
+  return { ...marcaYBanco(lineas.join('\n')), montos, usd, tasas, fechas, cuotasAVencer, encontrados: [...new Set(encontrados)] };
 }
 
 // ---------- Revisión ----------
@@ -152,7 +202,7 @@ export function revisar({ montos = {}, tasas = {}, fechas = {} }) {
 
   // 1. Que el total cierre
   if (hay('saldoAnterior') && hay('saldoActual') && hay('consumos')) {
-    const calculado = v('saldoAnterior') - Math.abs(v('pagos')) + v('consumos') + v('interesesFinanciacion') + v('interesesPunitorios') + v('comisiones') + v('iva') + v('sellos') + v('percepciones');
+    const calculado = v('saldoAnterior') - Math.abs(v('pagos')) + v('consumos') + v('interesesFinanciacion') + v('interesesPunitorios') + v('comisiones') + v('iva') + v('ivaPlanes') + v('sellos') + v('percepciones');
     const dif = v('saldoActual') - calculado;
     const ok = Math.abs(dif) <= Math.max(10, v('saldoActual') * 0.0005);
     r.push({ clave: 'cuadre', titulo: 'El total a pagar cierra', estado: ok ? 'ok' : 'revisar',
@@ -174,11 +224,14 @@ export function revisar({ montos = {}, tasas = {}, fechas = {} }) {
     r.push({ clave: 'intereses', titulo: 'Intereses de financiación', estado: 'revisar',
       detalle: `Pagaste el total del resumen anterior y te cobraron ${plata(v('interesesFinanciacion'))} de intereses. Puede ser por un adelanto en efectivo o un pago acreditado después del vencimiento; si no es ninguno de los dos, reclamalo.` });
   } else if (v('interesesFinanciacion') > 0 && tasas.tna && fechas.vencimientoAnterior && fechas.cierre) {
-    const d = dias(fechas.vencimientoAnterior, fechas.cierre);
+    // Unos bancos cobran del vencimiento anterior al cierre; otros, hasta el vencimiento actual (adelantado)
+    const periodos = [[dias(fechas.vencimientoAnterior, fechas.cierre), 'del vencimiento anterior al cierre']];
+    if (fechas.vencimiento) periodos.push([dias(fechas.vencimientoAnterior, fechas.vencimiento), 'del vencimiento anterior al actual']);
+    const [d, desde] = periodos.filter(([n]) => n > 0).sort((a, b) => Math.abs(financiado * (tasas.tna / 36500) * a[0] - v('interesesFinanciacion')) - Math.abs(financiado * (tasas.tna / 36500) * b[0] - v('interesesFinanciacion')))[0] || periodos[0];
     const esperado = financiado * (tasas.tna / 100 / 365) * d;
     const ok = d > 0 && Math.abs(v('interesesFinanciacion') - esperado) <= esperado * 0.15 + 5;
     r.push({ clave: 'intereses', titulo: 'Intereses de financiación', estado: ok ? 'ok' : 'revisar',
-      detalle: `Saldo financiado ${plata(financiado)} × TNA ${pct(tasas.tna)} ÷ 365 × ${d} días (del vencimiento anterior al cierre) ≈ ${plata(esperado)}. Te cobraron ${plata(v('interesesFinanciacion'))}${ok ? '.' : '. La diferencia es grande: puede haber adelantos, cuotas con interés o un pago que se acreditó tarde. Pedile al banco el detalle del cálculo.'}` });
+      detalle: `Saldo financiado ${plata(financiado)} × TNA ${pct(tasas.tna)} ÷ 365 × ${d} días (${desde}) ≈ ${plata(esperado)}. Te cobraron ${plata(v('interesesFinanciacion'))}${ok ? '.' : '. La diferencia es grande: puede haber adelantos, cuotas con interés o un pago que se acreditó tarde. Pedile al banco el detalle del cálculo.'}` });
   } else if (v('interesesFinanciacion') > 0) {
     r.push({ clave: 'intereses', titulo: 'Intereses de financiación', estado: 'sin_datos', detalle: 'Para calcularlos faltan la TNA, el vencimiento anterior o el cierre actual.' });
   } else if (financiado > 1) {
@@ -199,11 +252,11 @@ export function revisar({ montos = {}, tasas = {}, fechas = {} }) {
   }
 
   // 5. Informativo: cuánto se fue en costos de la tarjeta
-  const costos = v('interesesFinanciacion') + v('interesesPunitorios') + v('comisiones') + v('iva') + v('sellos') + v('percepciones');
+  const costos = v('interesesFinanciacion') + v('interesesPunitorios') + v('comisiones') + v('iva') + v('ivaPlanes') + v('sellos') + v('percepciones');
   if (costos > 0) {
     const sobre = v('saldoActual') > 0 ? ` (${pct((costos / v('saldoActual')) * 100)} del total a pagar)` : '';
     r.push({ clave: 'costos', titulo: 'Lo que te costó la tarjeta este mes', estado: 'info',
-      detalle: `${plata(costos)}${sobre}: ${[['intereses', v('interesesFinanciacion') + v('interesesPunitorios')], ['comisiones', v('comisiones')], ['IVA', v('iva')], ['sellos', v('sellos')], ['percepciones', v('percepciones')]].filter(([, n]) => n > 0).map(([q, n]) => `${q} ${plata(n)}`).join(', ')}.` });
+      detalle: `${plata(costos)}${sobre}: ${[['intereses', v('interesesFinanciacion') + v('interesesPunitorios')], ['comisiones', v('comisiones')], ['IVA', v('iva') + v('ivaPlanes')], ['sellos', v('sellos')], ['percepciones', v('percepciones')]].filter(([, n]) => n > 0).map(([q, n]) => `${q} ${plata(n)}`).join(', ')}.` });
   }
   if (v('comisiones') > 0) {
     r.push({ clave: 'comisiones', titulo: 'Comisiones', estado: 'info',
@@ -213,5 +266,5 @@ export function revisar({ montos = {}, tasas = {}, fechas = {} }) {
 }
 
 /** Costos de la tarjeta (intereses, comisiones e impuestos) para cargar en Finanzas. */
-export const costosDe = (montos = {}) => ['interesesFinanciacion', 'interesesPunitorios', 'comisiones', 'iva', 'sellos', 'percepciones']
+export const costosDe = (montos = {}) => ['interesesFinanciacion', 'interesesPunitorios', 'comisiones', 'iva', 'ivaPlanes', 'sellos', 'percepciones']
   .reduce((a, k) => a + (Number(montos[k]) || 0), 0);

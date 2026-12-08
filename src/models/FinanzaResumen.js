@@ -15,6 +15,7 @@ const resumenSchema = new Schema({
   tasas: { type: Schema.Types.Mixed, default: {} },
   fechas: { type: Schema.Types.Mixed, default: {} },
   encontrados: { type: [String], default: [] },
+  cuotasAVencer: { type: [Schema.Types.Mixed], default: [] },       // [{ mes: 'AAAA-MM', monto }]
   revision: { type: [Schema.Types.Mixed], default: [] },
   error: { type: String, default: '' },
   cargado: { type: String, default: '' },                              // '' | total | costos

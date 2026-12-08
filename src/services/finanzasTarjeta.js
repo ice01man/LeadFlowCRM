@@ -116,7 +116,7 @@ nodo.alResolver(nodo.TIPO_TARJETA, async (t, texto) => {
     await db.plataforma.finanzasResumenes.update(r._id, { estado: 'error', error: 'No encontré montos en el PDF. Si es una imagen escaneada, cargalo a mano.' });
     return;
   }
-  await db.plataforma.finanzasResumenes.update(r._id, { estado: 'listo', error: '', encontrados: leido.encontrados, ...conRevision(leido) });
+  await db.plataforma.finanzasResumenes.update(r._id, { estado: 'listo', error: '', encontrados: leido.encontrados, cuotasAVencer: leido.cuotasAVencer || [], ...conRevision(leido) });
 });
 nodo.alFallar(nodo.TIPO_TARJETA, async (t, error) => {
   const id = t.ref?.resumenId;
