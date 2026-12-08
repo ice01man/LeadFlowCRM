@@ -30,6 +30,18 @@ export async function panelLeti(contenedor) {
     aviso('Leti va a tener en cuenta tus indicaciones desde el próximo mensaje.');
   }));
 
+  // ---------- Modelo con el que conversa ----------
+  const modelos = estado.modelos || [];
+  const selectorModelo = el('select', { id: 'leti-modelo' },
+    el('option', { value: '' }, `El de la PC (${estado.modelo || 'sin datos'})`),
+    modelos.filter((m) => m !== estado.modelo).map((m) => el('option', { value: m, selected: m === estado.modeloChat }, m)));
+  if (estado.modeloChat && estado.modeloChat !== estado.modelo) selectorModelo.value = estado.modeloChat;
+  selectorModelo.addEventListener('change', () => conBoton(selectorModelo, async () => {
+    await api('PUT', '/plataforma/leti', { modeloChat: selectorModelo.value });
+    aviso(selectorModelo.value ? `Leti va a conversar con ${selectorModelo.value} desde el próximo mensaje.` : 'Leti va a conversar con el modelo de la PC.');
+  }));
+  const pistaModelo = (m) => (/qwen/i.test(m) ? 'Qwen: entiende y escribe mejor, es más lento (2 a 3 veces).' : /llama/i.test(m) ? 'llama: rápido, pero se equivoca más.' : '');
+
   // ---------- Voz (en este dispositivo) ----------
   let leerSolo = false;
   try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
@@ -55,6 +67,9 @@ export async function panelLeti(contenedor) {
   poner(vaciar(contenedor),
     el('h3', {}, 'Leti'),
     el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en (en este dispositivo)'), selector,
+    modelos.length ? el('label', { for: 'leti-modelo' }, 'Modelo con el que conversa') : null,
+    modelos.length ? selectorModelo : null,
+    modelos.length ? el('p', { class: 'suave chico-texto' }, [estado.modelo, ...modelos.filter((m) => m !== estado.modelo)].map(pistaModelo).filter(Boolean).join(' ')) : null,
     el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta en este dispositivo') : null,

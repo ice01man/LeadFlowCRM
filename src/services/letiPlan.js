@@ -1,0 +1,150 @@
+// "Cargá el plan del PDF en el cliente X": la PC devuelve el texto del documento, el código saca el cronograma
+// (Fase/Etapa con viñetas, Semana N, Mes N, Meses A-B), le pone fechas y, con tu OK, lo guarda en el
+// Plan de consultoría del cliente. El modelo no escribe en el CRM.
+import crypto from 'node:crypto';
+import { db } from '../store/index.js';
+import * as nodo from './nodoIA.js';
+import { ctxDe, clienteDeLaCharla } from './letiCRM.js';
+import { guardarPlan } from './consultoria.js';
+
+const sinAcentos = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const DIA = 864e5;
+const iso = (d) => (d ? new Date(d).toISOString() : null);
+const codigo = (p) => `${p}${crypto.randomBytes(4).toString('hex')}`;
+const fmt = (d) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(d));
+
+/** "cargá el plan del PDF en el cliente Dieguito Beccari" → { cliente: 'Dieguito Beccari' } */
+export function interpretar(textoOriginal = '') {
+  const t = sinAcentos(textoOriginal).replace(/[¿?¡!.]+$/g, '').trim();
+  if (t.length > 300) return null;
+  const x = /\b(?:carga|cargame|cargar|cargalo|cargala|subi|subime|pasa|pasame|arma|armame|crea|creame|importa|importame|pone|poneme|mete)\s+(?:(?:el|un|este|ese)\s+)?plan(?:\s+de\s+(?:trabajo|accion|consultoria))?\b(.*)$/.exec(t);
+  if (!x) return null;
+  const cliente = /^.*?\b(?:en|al|para)\s+(?:el\s+|la\s+)?(?:cliente\s+|crm\s+de\s+)?([a-z0-9][^,.;]*)$/.exec(x[1])?.[1]?.replace(/\s+(?:con|segun|del|desde)\s+.*$/, '').trim() || '';
+  return { cliente };
+}
+
+// ---------- Sacar el cronograma del texto ----------
+
+const UNIDAD = String.raw`(semana|semanas|mes|meses|fase|etapa|paso|dia|dias)`;
+const ITEM = new RegExp(String.raw`^(?:[-•▪●◦*]\s*)?${UNIDAD}\s*(\d{1,2})(?:\s*(?:-|–|a|al|y)\s*(\d{1,2}))?\s*(?:[:.)\-–—]\s*|\s{2,})(.{3,})$`, 'i');
+const VINETA = /^(?:[-•▪●◦*✓✔]|\d{1,2}[.)])\s+(.{3,})$/;
+const sumarMeses = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x; };
+
+/**
+ * Devuelve [{ nombre, tareas: [{ titulo, fecha }] }]:
+ * - "Fase 2: Lanzamiento" con viñetas abajo → una fase con esas tareas;
+ * - "Semana 3: Carga de catálogo", "Mes 1: …", "Meses 2-6: …" → tareas agrupadas en fases por período.
+ */
+export function extraerPlan(texto, inicio = new Date()) {
+  const base = new Date(inicio); base.setHours(12, 0, 0, 0);
+  const lineas = String(texto || '').replace(/\f/g, '\n').split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  const fases = []; const vistas = new Set();
+  let actual = null;
+  const fin = (unidad, n) => {
+    const u = sinAcentos(unidad);
+    if (/^semana/.test(u)) return new Date(base.getTime() + (7 * n - 1) * DIA);
+    if (/^mes/.test(u)) return new Date(sumarMeses(base, n).getTime() - DIA);
+    if (/^dia/.test(u)) return new Date(base.getTime() + (n - 1) * DIA);
+    return null;
+  };
+  const faseDe = (nombre) => fases.find((f) => f.nombre === nombre) || (fases.push({ nombre, tareas: [] }), fases.at(-1));
+  const agregar = (fase, titulo, fecha) => {
+    const t = titulo.replace(/\s{2,}/g, ' ').replace(/[.;:]$/, '').trim().slice(0, 200);
+    const clave = sinAcentos(t);
+    if (t.length < 4 || /^\$?\s?[\d.,]+(?:\s*(?:pesos|ars|usd))?$/i.test(t) || vistas.has(clave) || fase.tareas.length >= 50) return;
+    vistas.add(clave);
+    fase.tareas.push({ titulo: t.charAt(0).toUpperCase() + t.slice(1), fecha });
+  };
+  for (const l of lineas) {
+    const linea = l.trim();
+    const m = ITEM.exec(linea);
+    if (m) {
+      const unidad = sinAcentos(m[1]);
+      const desde = Number(m[2]); const hasta = Number(m[3] || m[2]);
+      if (/^(?:fase|etapa|paso)/.test(unidad)) {
+        actual = faseDe(`${m[1].charAt(0).toUpperCase()}${m[1].slice(1).toLowerCase()} ${desde}: ${m[4].trim().slice(0, 100)}`);
+        continue;
+      }
+      if (hasta < desde || hasta > 60) continue;
+      const nombre = /^semana/.test(unidad) ? 'Primeras semanas' : desde === hasta ? `Mes ${desde}` : `Meses ${desde} a ${hasta}`;
+      const etiqueta = /^semana/.test(unidad) ? `Semana ${desde}${hasta !== desde ? `-${hasta}` : ''}: ` : '';
+      agregar(actual && !/^(?:Primeras semanas|Mes)/.test(actual.nombre) ? actual : faseDe(nombre), `${etiqueta}${m[4]}`, fin(unidad, hasta));
+      continue;
+    }
+    const v = VINETA.exec(linea);
+    if (v && actual) agregar(actual, v[1], null);
+  }
+  // Fechas: las tareas sin fecha toman la de la fase siguiente con fecha o se reparten cada dos semanas
+  const conTareas = fases.filter((f) => f.tareas.length).slice(0, 12);
+  let ultima = base;
+  for (const f of conTareas) {
+    for (const t of f.tareas) {
+      if (!t.fecha) t.fecha = new Date(ultima.getTime() + 14 * DIA);
+      ultima = t.fecha > ultima ? t.fecha : ultima;
+    }
+    f.fechaFin = new Date(Math.max(...f.tareas.map((t) => new Date(t.fecha).getTime())));
+  }
+  return conTareas;
+}
+
+// ---------- Flujo ----------
+
+/** Pide a la PC el texto del documento adjunto en la charla. */
+export async function iniciar(usuario, c, { cliente = '' } = {}) {
+  const recientes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: -1 }, limit: 10 });
+  const org = await clienteDeLaCharla(cliente, cliente ? [] : recientes);
+  if (!org) {
+    const nombres = (await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 }, limit: 30 })).filter((o) => o.activa !== false).map((o) => o.nombre);
+    return { texto: `¿En qué cliente lo cargo? No encontré${cliente ? ` "${cliente}"` : ' el nombre'}. Tus clientes: ${nombres.join(', ')}. Decime, por ejemplo: "cargá el plan en ${nombres[0] || 'Empresa'}".` };
+  }
+  const archivo = c.documento?.archivo;
+  if (!archivo) return { texto: `Para cargar el plan en ${org.nombre} necesito el documento: adjuntá el PDF con 📎 en esta charla y después decime "cargá el plan en ${org.nombre}".` };
+  const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'plan', avance: `Leyendo ${archivo} para armar el plan…` });
+  const t = await nodo.encolar({ tipo: nodo.TIPO_DOCUMENTO, entrada: { accion: 'texto', archivo }, ref: { plan: true, mensajeId: String(m._id), conversacionId: String(c._id), organizacionId: String(org._id), cliente: org.nombre, archivo, usuarioId: String(usuario.id) } });
+  await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(t._id) });
+  return { pendiente: true };
+}
+
+/** Llegó el texto del documento: se arma el plan y queda esperando tu OK. */
+export async function textoListo(trabajo, respuesta) {
+  const r = trabajo.ref || {};
+  const m = r.mensajeId && await db.plataforma.letiMensajes.get(r.mensajeId);
+  if (!m || m.estado !== 'pendiente') return;
+  let datos;
+  try { datos = JSON.parse(respuesta); } catch { datos = { texto: '' }; }
+  const fases = extraerPlan(datos.texto);
+  const total = fases.reduce((a, f) => a + f.tareas.length, 0);
+  if (!total) {
+    await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto: `Leí ${r.archivo}, pero no encontré un cronograma que pueda cargar: busco renglones como "Fase 1: …" con viñetas abajo, o "Semana 2: …", "Mes 3: …". Si el plan está en una tabla o en otro formato, decime cómo está armado y lo ajusto.` });
+    return;
+  }
+  await db.plataforma.letiConversaciones.update(r.conversacionId, { pendienteAccion: { accion: 'plan', organizacionId: r.organizacionId, cliente: r.cliente, archivo: r.archivo, fases, cuando: new Date() } });
+  const texto = [`Armé el plan de **${r.cliente}** con ${r.archivo}: **${fases.length} fases y ${total} tareas**, con fechas desde hoy.`, '',
+    ...fases.map((f) => `**${f.nombre}** (hasta el ${fmt(f.fechaFin)})\n${f.tareas.slice(0, 8).map((t) => `- ${t.titulo} · ${fmt(t.fecha)}`).join('\n')}${f.tareas.length > 8 ? `\n- … y ${f.tareas.length - 8} más` : ''}`), '',
+    `¿Lo cargo en el Plan de consultoría de ${r.cliente}? Respondé **"sí"** o **"no"**. Si el cliente ya tiene plan, sumo estas fases (las que se llamen igual se reemplazan). Después lo podés editar en Plataforma → ${r.cliente} → Plan.`].join('\n');
+  await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, accion: 'plan' });
+}
+
+/** Guarda las fases en el plan del cliente (lo crea si no tiene). */
+export async function guardar(usuario, p) {
+  const org = await db.plataforma.organizaciones.get(p.organizacionId);
+  if (!org) throw new Error('El cliente ya no existe.');
+  const ctx = ctxDe(usuario, org);
+  const actual = await ctx.db.planes.findOne({});
+  const nuevas = p.fases.map((f) => ({
+    codigo: codigo('f'), nombre: f.nombre.slice(0, 120), fechaInicio: null, fechaFin: iso(f.fechaFin),
+    tareas: f.tareas.slice(0, 50).map((t) => ({ codigo: codigo('t'), titulo: t.titulo, responsable: 'consultor', estado: 'pendiente', fechaVencimiento: iso(t.fecha) })),
+  }));
+  // Las fases que ya tenía conservan todo (las fechas van como texto, que es lo que espera el editor del plan)
+  const previas = (actual?.fases || []).filter((f) => !nuevas.some((n) => n.nombre === f.nombre))
+    .map((f) => ({ ...f, fechaInicio: iso(f.fechaInicio), fechaFin: iso(f.fechaFin), tareas: (f.tareas || []).map((t) => ({ ...t, fechaVencimiento: iso(t.fechaVencimiento) })) }));
+  const fases = [...previas, ...nuevas].slice(0, 12);
+  await guardarPlan(ctx, {
+    titulo: actual?.titulo || `Plan de trabajo (${p.archivo})`.slice(0, 150),
+    objetivo: actual?.objetivo || '', alcance: actual?.alcance || '',
+    fechaInicio: iso(actual?.fechaInicio || new Date()), fechaFin: iso(actual?.fechaFin),
+    documentos: actual?.documentos || [], metas: actual?.metas || [],
+    fases,
+  });
+  return `Listo: cargué ${nuevas.length} fases y ${nuevas.reduce((a, f) => a + f.tareas.length, 0)} tareas en el Plan de consultoría de ${org.nombre}. Lo ves en Plataforma → ${org.nombre} → Plan.`;
+}

@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC } from './pc.mjs';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -127,7 +127,7 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
     const r = await fetch(`${CONF.ollama}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...cuerpo, model: CONF.modelo, stream: true, keep_alive: -1 }),
+      body: JSON.stringify({ ...cuerpo, model: modeloValido(cuerpo.model), stream: true, keep_alive: -1 }),
       signal: control.signal,
     });
     if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
@@ -211,14 +211,23 @@ function frenarEstudio() {
   if (estudiando) estudiando.abort();
 }
 
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen(), google: google.estado() });
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, modelos: modelosInstalados.map((n) => n.replace(/:latest$/, '')), ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen(), google: google.estado() });
 
+// Modelos instalados en Ollama (se muestran en LeadFlow para elegir con cuál conversa Leti)
+let modelosInstalados = [];
+/** El modelo pedido, si está instalado; si no, el de trabajador.env. */
+function modeloValido(pedido) {
+  const p = String(pedido || '').trim();
+  if (!p) return CONF.modelo;
+  return modelosInstalados.find((n) => n === p || n === `${p}:latest`) || CONF.modelo;
+}
 async function ollamaDisponible() {
   try {
     const r = await fetch(`${CONF.ollama}/api/tags`, { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return false;
     const j = await r.json();
     const nombres = (j.models || []).map((m) => m.name);
+    modelosInstalados = nombres;
     const ok = nombres.some((n) => n === CONF.modelo || n === `${CONF.modelo}:latest`);
     if (!ok) log(`Ollama responde, pero no tiene el modelo "${CONF.modelo}". Bajalo con: ollama pull ${CONF.modelo}`);
     return ok;
@@ -245,7 +254,14 @@ async function redactar({ sistema, usuario, maxTokens }) {
  * se suman los fragmentos encontrados (con archivo y página) y se devuelven como fuentes.
  * Con "formato", el modelo está obligado a responder JSON con ese esquema (para interpretar pedidos).
  */
-async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '' }) {
+/** Todo el texto de un documento de la biblioteca, en orden (para sacar el plan de trabajo de un PDF). */
+async function textoDeDocumento(archivo) {
+  const r = await biblioteca.textoDe(String(archivo || ''));
+  if (!r) throw new Error(`No encontré "${archivo}" en la biblioteca`);
+  return JSON.stringify({ archivo, paginas: r.paginas, texto: r.texto.slice(0, 150000) });
+}
+
+async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }) {
   let instrucciones = sistema || '';
   let fuentes = [];
   let historial = Array.isArray(mensajes) ? [...mensajes] : [];
@@ -261,15 +277,17 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
     } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
     // Sus apuntes de estudio (resúmenes y conceptos que escribió al leer la biblioteca)
     // Con tope: cada apunte se corta y el total no pasa de ~1.500 caracteres (más texto = respuesta más lenta en la PC)
-    let restante = 1500;
+    let restante = 1000;
     const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 })
-      .map((a) => ({ ...a, texto: a.texto.length > 600 ? `${a.texto.slice(0, 600).replace(/\s+\S*$/, '')}…` : a.texto }))
+      .map((a) => ({ ...a, texto: a.texto.length > 450 ? `${a.texto.slice(0, 450).replace(/\s+\S*$/, '')}…` : a.texto }))
       .filter((a) => { if (restante <= 0) return false; restante -= a.texto.length; return true; });
     if (apuntes.length) {
       instrucciones += `\n\nTus apuntes de estudio (los escribiste vos al leer estos documentos; usalos para entender el tema y citá el documento así: [archivo]):\n${
         apuntes.map((a) => `- ${a.archivo} (${a.materia}): ${a.texto}`).join('\n')}`;
       for (const a of apuntes) if (!fuentes.some((f) => f.archivo === a.archivo)) fuentes.push({ archivo: a.archivo, materia: a.materia, pagina: a.pagina });
     }
+    // Menos texto para leer = respuesta más rápida en la PC: hasta 4 fragmentos, cada uno recortado
+    encontrados = encontrados.slice(0, 4).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
@@ -283,6 +301,7 @@ async function responderLeti({ sistema, mensajes, maxTokens, formato, biblioteca
     }
   }
   const contenido = await chatOllama({
+    model: modelo,
     messages: [{ role: 'system', content: instrucciones }, ...historial],
     ...(formato ? { format: formato } : {}),
     options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
@@ -452,6 +471,7 @@ async function resolver(t) {
     let fuentes = [];
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
     else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
+    else if (t.tipo === 'leti_documento' && t.entrada?.accion === 'texto') texto = await textoDeDocumento(t.entrada.archivo);
     else if (t.tipo === 'leti_documento') texto = await guardarDocumento(t.entrada || {});
     else if (t.tipo === 'google') texto = JSON.stringify(await google.accion(t.entrada || {}));
     else if (t.tipo === 'pc_accion') texto = await accionEnEscritorio(t.entrada || {});

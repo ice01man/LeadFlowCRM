@@ -113,6 +113,7 @@ export function ctxDe(usuario, org) {
     organizacion: async () => db.plataforma.organizaciones.get(org._id),
   };
 }
+export const cuandoTexto = (f, conHora) => cuando(f, conHora);
 const empresasActivas = async () => (await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 } })).filter((o) => o.activa !== false);
 
 // ---------- Interpretación ----------
@@ -151,9 +152,9 @@ export function interpretar(textoOriginal = '') {
   if (/^(?:(?:genera|crea|arma|carga|pasa|pone|mete|hace|agenda|agrega|anota)(?:me|la|las|los|melas)?\s+(?:estas\s+|esas\s+|las\s+|todas\s+las\s+)?(?:tareas|actividades|pendientes)(?:\s+(?:propuestas|anteriores|del\s+plan|de\s+arriba|que\s+(?:me\s+)?propusiste))?\s+(?:en|a|al)\s+(?:la\s+|mi\s+|el\s+)?(?:agenda|calendario)\b.*|(?:agenda|pasa|pone|carga)(?:me)?(?:las|los|melas)\s+(?:en|a)\s+(?:la\s+)?(?:agenda|calendario)\b.*|agenda(?:me)?\s+(?:estas|esas|las|todas\s+las)\s+(?:tareas|actividades)\b.*)$/.test(t)) return { tipo: 'desde_lista', texto: t };
   // "generame una tarea", "creame un recordatorio" sin decir qué: preguntar en vez de dejarlo pasar
   if (/^(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)$/.test(t)) return { tipo: 'agendar_falta' };
-  if ((x = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)(?:\s+(?:para|de|que\s+diga))?\s*:?|(?:nueva\s+)?tarea\s*:|agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
+  if ((x = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+|un\s+)?(?:nueva\s+|nuevo\s+)?(?:tarea|recordatorio|pendiente)(?:\s+(?:para|de|que\s+diga))?\s*:?|(?:nueva\s+)?tarea\s*:|agenda(?:me)?|agendar|anota(?:me)?|anotar|recordame(?:\s+que)?|acordate(?:\s+de)?(?:\s+que)?|tengo\s+que|agrega(?:me)?\s+(?:a\s+la\s+agenda)?|pone(?:me)?\s+en\s+la\s+agenda)\s+(?:que\s+)?(.+)$/.exec(t))) {
     const f = leerFecha(recortar(original, x[1]));
-    const titulo = (f ? f.resto : recortar(original, x[1])).replace(/^(?:que\s+)/i, '').replace(/\s+(?:para|el|a\s+las)$/i, '').replace(/\s+a$/, '').trim();
+    const titulo = (f ? f.resto : recortar(original, x[1])).replace(/^(?:que\s+)/i, '').replace(/^(?:tengo\s+que|hay\s+que)\s+/i, '').replace(/\s+(?:para|el|a\s+las)$/i, '').replace(/\s+a$/, '').trim();
     // "tarea: …", "creame una tarea …": va como tarea (en Google Tasks); lo demás con hora, como evento con aviso
     const esTarea = /^(?:(?:genera|crea|hace|arma|carga|agrega|anota|pone)(?:me)?\s+(?:una\s+)?(?:nueva\s+)?tarea\b|(?:nueva\s+)?tarea\s*:)/.test(t);
     if (titulo.length >= 3) return { tipo: 'agendar', titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1), fecha: f?.fecha || null, conHora: f?.conHora || false, esTarea };
@@ -446,7 +447,7 @@ export function fechasParaTareas(tareas, ahora = new Date()) {
 }
 
 /** ¿De qué cliente se habla? En el pedido o en la charla reciente (nombre de la empresa o una palabra propia de él, como "Diego"). */
-async function clienteDeLaCharla(texto, mensajes) {
+export async function clienteDeLaCharla(texto, mensajes = []) {
   const orgs = await empresasActivas();
   const comunes = new Set(['empresa', 'grupo', 'consultora', 'comercial', 'servicios', 'la', 'el', 'de', 'del', 'los', 'las', 'sa', 'srl', 'sas']);
   const palabras = (o) => sinAcentos(o.nombre).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !comunes.has(w));

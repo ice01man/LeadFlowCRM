@@ -178,6 +178,7 @@ const numero = (v, max) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(ma
 const limpiarInfo = (info = {}) => ({
   version: String(info.version || '').slice(0, 20),
   modelo: String(info.modelo || '').slice(0, 80),
+  modelos: Array.isArray(info.modelos) ? info.modelos.slice(0, 20).map((m) => String(m).slice(0, 80)) : [],
   ollama: info.ollama === true,
   maquina: String(info.maquina || '').slice(0, 80),
   // Recursos de la PC (solo números): memoria disponible y total, swap usado, carga del último minuto, núcleos.

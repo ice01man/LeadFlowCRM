@@ -8,6 +8,8 @@ import * as recuerdos from './letiRecuerdos.js';
 import * as leadflow from './letiLeadflow.js';
 import * as letiFinanzas from './letiFinanzas.js';
 import * as excel from './finanzasExcel.js';
+import * as letiAcciones from './letiAcciones.js';
+import * as letiPlan from './letiPlan.js';
 import * as letiCRM from './letiCRM.js';
 import * as letiPC from './letiPC.js';
 import * as diagnostico from './letiDiagnostico.js';
@@ -88,6 +90,18 @@ nodo.alResolver(nodo.TIPO_INTENCION, async (trabajo, respuesta) => {
   if (!m || m.estado !== 'pendiente') return;
   const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
   if (!c) return;
+  if (r.router) {
+    const usuario = { id: r.usuarioId, nombre: r.nombre };
+    const pedido = letiAcciones.validar(respuesta);
+    let hecho = null;
+    if (pedido && pedido.accion !== 'conversar') {
+      try { hecho = await letiAcciones.atender(usuario, c, pedido, r.texto); } catch (e) { hecho = { texto: `No pude hacerlo: ${e.message}` }; }
+    }
+    if (hecho?.texto) return db.plataforma.letiMensajes.update(m._id, { estado: 'listo', texto: hecho.texto, accion: 'crm' });
+    if (hecho?.pendiente) return db.plataforma.letiMensajes.remove(m._id); // la acción dejó su propio mensaje
+    const mensajes = (await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 })).filter((x) => String(x._id) !== String(m._id));
+    return pedirRespuesta(usuario, c, mensajes, { mensajeId: m._id, biblioteca: r.biblioteca, desde: trabajo.createdAt });
+  }
   const pedido = musica.validarIntencion(respuesta, r.texto);
   if (pedido) return atenderAccion(c, pedido, { mensajeId: m._id, aprender: { usuarioId: r.usuarioId, frase: r.texto, pedido } });
   const usuario = { id: r.usuarioId, nombre: r.nombre };
@@ -149,6 +163,19 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // Finanzas: "gasté 15000 en el super", "¿cómo vengo este mes?" se resuelven por código.
+  // Una acción que Leti propuso y espera tu OK (agendar, tarea en un cliente, gasto, plan)
+  const respuestaAccion = await letiAcciones.responderPendiente(usuario, c, contenido);
+  if (respuestaAccion) {
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: respuestaAccion, estado: 'listo', accion: 'crm' });
+    return;
+  }
+  // "Cargá el plan del PDF en el cliente X": lo arma el código con el texto del documento
+  const pedidoPlan = letiPlan.interpretar(contenido);
+  if (pedidoPlan) {
+    const r = await letiPlan.iniciar(usuario, c, pedidoPlan);
+    if (r.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'plan' });
+    return;
+  }
   // Una lista de tareas esperando tu OK para ir a la agenda ("sí" / "no")
   const respuestaAgenda = await letiCRM.responderPendienteAgenda(usuario, c, contenido);
   if (respuestaAgenda) {
@@ -221,6 +248,17 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
     return;
   }
+  // Tiene pinta de pedido pero no coincide con ninguna frase: el modelo dice qué acción es (formato fijo) y la hace el código
+  if (letiAcciones.pareceAccion(contenido)) {
+    const m = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: '', estado: 'pendiente', accion: 'interpretando' });
+    const trabajo = await nodo.encolar({
+      tipo: nodo.TIPO_INTENCION,
+      entrada: { sistema: `${letiAcciones.instrucciones()}\nHoy es ${new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())}.`, mensajes: [{ role: 'user', content: contenido.slice(0, 600) }], formato: letiAcciones.ESQUEMA, maxTokens: 120 },
+      ref: { router: true, mensajeId: String(m._id), conversacionId: String(c._id), usuarioId: String(usuario.id), nombre: usuario.nombre || '', texto: contenido, biblioteca },
+    });
+    await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(trabajo._id) });
+    return;
+  }
   // Pregunta abierta sobre los clientes: la IA responde con el resumen de datos de LeadFlow.
   const partes = [];
   if (pedidoLF?.tipo === 'contexto') partes.push(leadflow.contextoParaIA(await leadflow.datosConsultor()));
@@ -239,6 +277,8 @@ export async function estado(usuario) {
   return {
     leti: nodo.estadoLeti(n),
     modelo: n?.info?.modelo || '',
+    modelos: n?.info?.modelos || [],
+    modeloChat: n?.leti?.modeloChat || '',
     instrucciones: n?.leti?.instrucciones || '',
     biblioteca: n?.info?.biblioteca || null,
     estudio: n?.info?.estudio || null,
@@ -337,6 +377,7 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
       sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria) + datosLeadflow + charlas + textoSobreEstudio(n.info?.estudio),
       mensajes: historial(mensajes),
       maxTokens: MAX_TOKENS_RESPUESTA,
+      modelo: n.leti?.modeloChat || '',
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
       biblioteca: limpiarBiblioteca(biblioteca),
       pregunta: pregunta.slice(0, 500),
@@ -354,7 +395,7 @@ export async function enviar(usuario, body = {}) {
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
   const sinPC = recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
-    || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda))); // respuesta a algo que esperaba tu OK
+    || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);
@@ -414,6 +455,7 @@ export async function adjuntar(usuario, body = {}) {
 }
 
 nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
+  if (trabajo.ref?.plan) return letiPlan.textoListo(trabajo, respuesta);
   const { mensajeId, conversacionId } = trabajo.ref || {};
   const m = mensajeId && await db.plataforma.letiMensajes.get(mensajeId);
   if (!m || m.estado !== 'pendiente') return;
@@ -555,7 +597,14 @@ export async function borrar(usuario, id) {
 export async function configurar(body = {}) {
   const n = await nodo.obtenerNodo();
   if (!n) throw badRequest('Primero configurá la PC de IA en Plataforma → Agente IA.');
-  const instrucciones = validarTexto(body.instrucciones ?? '', 'Las indicaciones', { max: MAX_INSTRUCCIONES, requerido: false });
-  await db.plataforma.nodosIA.update(n._id, { leti: { ...(n.leti || {}), instrucciones } });
-  return { instrucciones };
+  const cambios = {};
+  if (body.instrucciones !== undefined) cambios.instrucciones = validarTexto(body.instrucciones ?? '', 'Las indicaciones', { max: MAX_INSTRUCCIONES, requerido: false });
+  // Con qué modelo conversa Leti: uno de los instalados en la PC ('' = el de trabajador.env)
+  if (body.modeloChat !== undefined) {
+    const m = String(body.modeloChat || '').trim();
+    if (m && !(n.info?.modelos || []).includes(m)) throw badRequest('Ese modelo no está instalado en la PC.');
+    cambios.modeloChat = m;
+  }
+  await db.plataforma.nodosIA.update(n._id, { leti: { ...(n.leti || {}), ...cambios } });
+  return { instrucciones: cambios.instrucciones ?? n.leti?.instrucciones ?? '', modeloChat: cambios.modeloChat ?? n.leti?.modeloChat ?? '' };
 }

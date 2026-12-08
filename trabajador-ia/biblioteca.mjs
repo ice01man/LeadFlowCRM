@@ -300,6 +300,14 @@ export function crearBiblioteca({ carpeta, carpetas: varias, archivoDb, log = ()
       .all(archivo, cuantos).map((f) => ({ texto: f.texto, materia: f.materia, archivo: f.archivo, pagina: Number(f.pagina) }));
   }
 
+  /** El texto completo de un documento, leído de nuevo del archivo (con sus renglones, sin solapes). */
+  async function textoDe(archivo) {
+    const d = abrir().prepare('SELECT ruta FROM documentos WHERE archivo = ? ORDER BY indexado DESC').get(archivo);
+    if (!d) return null;
+    const paginas = await extraer(d.ruta);
+    return { paginas: paginas.length, texto: paginas.join('\n\f\n') };
+  }
+
   /** Cómo quedó un documento en el índice. */
   function documento(ruta) {
     return abrir().prepare('SELECT materia, archivo, paginas, fragmentos, error FROM documentos WHERE ruta = ?').get(ruta) || null;
@@ -325,5 +333,5 @@ export function crearBiblioteca({ carpeta, carpetas: varias, archivoDb, log = ()
     return documento(ruta);
   }
 
-  return { revisar, buscar, inicioDe, agregar, documento, resumen, carpetas, error: () => ultimoError };
+  return { revisar, buscar, inicioDe, textoDe, agregar, documento, resumen, carpetas, error: () => ultimoError };
 }
