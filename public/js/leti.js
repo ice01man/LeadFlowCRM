@@ -104,6 +104,12 @@ function burbuja(m) {
       actual = await api('POST', `/plataforma/leti/conversaciones/${actual.conversacion._id}/detener`);
       dibujarHilo();
     }));
+    // Lo que va escribiendo (llega cada pocos segundos desde la PC)
+    if (m.parcial) {
+      return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
+        el('div', { class: 'leti-texto leti-escribiendo' }, textoRico(m.parcial)),
+        el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), 'Escribiendo…', detener));
+    }
     return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti'),
       el('div', { class: 'leti-pensando' }, el('span', { class: 'puntos', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
         'Pensando…', detener),

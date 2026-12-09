@@ -18,7 +18,11 @@ import * as diagnostico from './letiDiagnostico.js';
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
 const MAX_CARACTERES_CONTEXTO = 12000;
-const MAX_TOKENS_RESPUESTA = 1400; // respuestas completas: Leti puede tomarse su tiempo
+const MAX_TOKENS_RESPUESTA = 1400; // cuando pedís detalle ("explicame más", "en detalle")
+const MAX_TOKENS_CORTA = 450;      // de entrada: respuesta corta (la PC escribe unas 4 palabras por segundo)
+/** ¿Pidió una respuesta larga? */
+export const pideDetalle = (t) => /\b(?:explica(?:me)?\s+(?:mas|mejor|en\s+detalle|todo|paso\s+a\s+paso)|mas\s+(?:detalle|detallado|completo|largo)|en\s+detalle|detallad[oa]|desarrolla(?:lo|me)?|ampli(?:a|alo|ame)|completo|paso\s+a\s+paso|redacta(?:me)?|escribi(?:me)?\s+(?:un|una)\s+(?:mail|correo|informe|propuesta|texto|documento|plan))\b/
+  .test(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
 const MAX_INSTRUCCIONES = 2000;
 
 const fechaDia = (d) => new Intl.DateTimeFormat('es-AR', { dateStyle: 'full', timeZone: 'America/Argentina/Buenos_Aires' }).format(d);
@@ -74,6 +78,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
   return [
     `Sos Leti, la asistente personal de ${nombre} (consultor de Revoluxia). Sos cálida, cercana y con buena onda, como una compañera de trabajo que lo conoce: le hablás de vos, en rioplatense, y de vez en cuando lo llamás por su nombre.`,
     'Respondés claro y sin vueltas: párrafos cortos, listas solo cuando ayudan. Si la charla es casual, contestás casual y breve.',
+    'De entrada respondé CORTO: hasta 2 párrafos breves o 5 viñetas, con lo más importante primero. Si Paulo pide más detalle ("explicame más", "en detalle", "paso a paso"), ahí sí extendete. Si el tema da para más, terminá ofreciendo ampliar en una frase.',
     'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
     'No tenés acceso a internet, al correo ni al calendario. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
@@ -125,6 +130,7 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
   } else await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
+  await db.plataforma.letiMensajes.update(id, { parcial: '' });
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
 
@@ -442,7 +448,7 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
       sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria, n.leti?.modeloChat || n.info?.modelo || ''),
       contexto: `Ahora son las ${new Intl.DateTimeFormat('es-AR', { timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())} (hora de Argentina).${datosLeadflow}${charlas}${textoSobreEstudio(n.info?.estudio)}`.trim(),
       mensajes: historial(mensajes),
-      maxTokens: MAX_TOKENS_RESPUESTA,
+      maxTokens: pideDetalle(pregunta) ? MAX_TOKENS_RESPUESTA : MAX_TOKENS_CORTA,
       modelo: n.leti?.modeloChat || '',
       // La PC busca en su biblioteca (SQLite) con la pregunta y suma los fragmentos que sirvan.
       biblioteca: limpiarBiblioteca(biblioteca),
@@ -674,3 +680,47 @@ export async function configurar(body = {}) {
   await db.plataforma.nodosIA.update(n._id, { leti: { ...(n.leti || {}), ...cambios } });
   return { instrucciones: cambios.instrucciones ?? n.leti?.instrucciones ?? '', modeloChat: cambios.modeloChat ?? n.leti?.modeloChat ?? '' };
 }
+
+
+// Lo que Leti va escribiendo llega cada 3 segundos: se guarda para mostrarlo mientras responde.
+nodo.alAvanzarTipo(nodo.TIPO_LETI, async (t, texto, { parcial = '' } = {}) => {
+  const id = t.ref?.mensajeId;
+  if (!id) return;
+  const m = await db.plataforma.letiMensajes.get(id);
+  if (!m || m.estado !== 'pendiente') return;
+  await db.plataforma.letiMensajes.update(id, { ...(parcial ? { parcial } : {}), ...(texto ? { avance: texto } : {}) });
+});
+
+// ---------- Avisos de la PC en el chat ----------
+
+/** Conversación "Avisos de la PC" del superadmin (se crea la primera vez). */
+async function conversacionAvisos() {
+  const sa = (await db.plataforma.usuarios.list({ rol: 'superadmin' }, { limit: 1 }))[0];
+  if (!sa) return null;
+  const c = (await db.plataforma.letiConversaciones.list({ usuarioId: sa._id, titulo: 'Avisos de la PC' }, { limit: 1 }))[0];
+  return c || db.plataforma.letiConversaciones.create({ usuarioId: sa._id, titulo: 'Avisos de la PC', ultimaActividad: new Date() });
+}
+
+/** La PC informó: los avisos nuevos (memoria cuidada, reinicio) pasan una sola vez al chat. */
+export async function avisosDeLaPC(n, info) {
+  const vistos = new Set(n.avisosVistos || []);
+  const nuevos = (info.avisos || []).filter((a) => !vistos.has(a.id));
+  const textos = nuevos.map((a) => a.texto);
+  const reinicioNuevo = info.reinicio && !n.reinicioAvisado;
+  if (reinicioNuevo) {
+    const p = info.reinicio.paquetes || [];
+    const que = [p.some((x) => /^linux-/.test(x)) ? 'el kernel' : '', p.some((x) => /^libc6/.test(x)) ? 'la biblioteca base (libc)' : '', p.some((x) => /^dbus/.test(x)) ? 'dbus' : ''].filter(Boolean);
+    textos.push(`Ubuntu instaló actualizaciones que piden reiniciar${que.length ? ` (${que.join(', ')})` : ''}. Me reinicio sola esta noche a las 3:00; si preferís hacerlo antes, decime "reiniciá la PC".`);
+  }
+  if (!textos.length && !(n.reinicioAvisado && !info.reinicio)) return;
+  const cambios = { avisosVistos: [...vistos, ...nuevos.map((a) => a.id)].slice(-40) };
+  if (reinicioNuevo) cambios.reinicioAvisado = true;
+  if (!info.reinicio && n.reinicioAvisado) cambios.reinicioAvisado = false;
+  await db.plataforma.nodosIA.update(n._id, cambios);
+  if (!textos.length) return;
+  const c = await conversacionAvisos();
+  if (!c) return;
+  for (const texto of textos) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'aviso' });
+  await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
+}
+nodo.alInfo(avisosDeLaPC);

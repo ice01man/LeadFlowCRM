@@ -204,11 +204,76 @@ async function liberarMemoria(mantener = '') {
   return { antes, despues: memoria(), descargados: sobra, quedan: cargados.filter((m) => !sobra.includes(m)), procesos: await procesos() };
 }
 
+const GB = 2 ** 30;
+let avisoAdminViejo = false;
+/**
+ * Leti cuida la memoria sola (cada pocos minutos, cuando no está respondiendo):
+ * 1) si queda poca RAM, saca de la memoria los modelos que no usa;
+ * 2) si quedó swap usado y ahora sobra RAM, lo vacía (con leti-admin).
+ * Devuelve lo que hizo (o null si no hizo nada).
+ */
+/** ¿Ubuntu pide reiniciar por una actualización? (y qué paquetes lo pidieron) */
+export function pideReinicio() {
+  try {
+    if (!fs.existsSync('/var/run/reboot-required')) return null;
+    const paquetes = fs.existsSync('/var/run/reboot-required.pkgs') ? fs.readFileSync('/var/run/reboot-required.pkgs', 'utf8').split('\n').filter(Boolean) : [];
+    return { paquetes: [...new Set(paquetes)].slice(0, 8) };
+  } catch { return null; }
+}
+
+/** Qué se actualizó en las últimas horas (de /var/log/apt/history.log), en palabras simples. */
+export function actualizadoHace(horas = 8) {
+  try {
+    const desde = Date.now() - horas * 3600e3;
+    const bloques = fs.readFileSync('/var/log/apt/history.log', 'utf8').split(/\n\s*\n/);
+    const paquetes = new Set();
+    for (const b of bloques) {
+      const f = /Start-Date:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/.exec(b);
+      if (!f || new Date(`${f[1]}T${f[2]}`).getTime() < desde) continue;
+      for (const m of (/Upgrade:\s*(.+)/.exec(b)?.[1] || '').matchAll(/([a-z0-9.+-]+):\w+\s*\(/g)) paquetes.add(m[1]);
+    }
+    const nombres = [...paquetes];
+    const simples = [nombres.some((p) => /^linux-/.test(p)) ? 'el kernel' : '', nombres.some((p) => /^libc6$/.test(p)) ? 'la biblioteca base (libc)' : '', nombres.some((p) => /^dbus/.test(p)) ? 'dbus' : ''].filter(Boolean);
+    return nombres.length ? { total: nombres.length, simples } : null;
+  } catch { return null; }
+}
+
+export async function cuidarMemoria({ mantener = '', tranquila = true } = {}) {
+  const hechos = [];
+  let m = memoria();
+  if (m.disponible < 2.5 * GB) {
+    const r = await liberarMemoria(mantener);
+    if (r.descargados.length) hechos.push(`saqué de la memoria ${r.descargados.map((x) => x.nombre).join(', ')}`);
+    m = r.despues;
+  }
+  if (tranquila && m.swapUsado > GB && m.disponible > m.swapUsado + 1.5 * GB && os.loadavg()[0] < 1.5) {
+    const r = await admin('vaciar-swap', 10 * 60e3).catch((e) => ({ codigo: -1, salida: '', errores: e.message }));
+    if (r.codigo === 0 && /vaciado/i.test(r.salida)) hechos.push(r.salida.trim().toLowerCase());
+    else if (r.codigo === 2 && !avisoAdminViejo) { avisoAdminViejo = true; hechos.push('para vaciar el swap falta actualizar leti-admin'); }
+  }
+  // Último recurso, solo si nadie está usando a Leti: reiniciar Ollama vacía su memoria (tarda unos segundos)
+  m = memoria();
+  if (tranquila && m.disponible < GB) {
+    const r = await admin('reiniciar-ollama').catch((e) => ({ codigo: -1, errores: e.message }));
+    hechos.push(r.codigo === 0 ? `reinicié Ollama porque quedaba menos de 1 GB libre (ahora hay ${(memoria().disponible / GB).toFixed(1).replace('.', ',')} GB)` : 'quise reiniciar Ollama por falta de memoria y no pude');
+  }
+  return hechos.length ? { hechos, memoria: memoria() } : null;
+}
+
 export async function accionPC({ accion, comando, mantener } = {}, avisar = null) {
   const r = (datos) => JSON.stringify({ accion, ...datos });
   switch (accion) {
     case 'estado': return r(await estado());
-    case 'liberar_memoria': return r(await liberarMemoria(mantener));
+    case 'liberar_memoria': {
+      const x = await liberarMemoria(mantener);
+      // Con RAM de sobra, también vacía el swap
+      if (x.despues.swapUsado > GB && x.despues.disponible > x.despues.swapUsado + 1.5 * GB) {
+        const s = await admin('vaciar-swap', 10 * 60e3).catch((e) => ({ codigo: -1, salida: e.message }));
+        x.swap = { codigo: s.codigo, salida: String(s.salida || s.errores || '').trim().slice(-300) };
+        x.despues = memoria();
+      }
+      return r(x);
+    }
     case 'disco': return r({ discos: await discos(), salud: await salud().catch((e) => ({ error: e.message })) });
     case 'servicios': return r({ servicios: await servicios() });
     case 'velocidad': { const [w, local] = await Promise.all([wifi(), pingRouter()]); return r({ internet: await velocidad(), wifi: w, local }); }

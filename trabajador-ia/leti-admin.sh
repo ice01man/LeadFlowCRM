@@ -50,6 +50,15 @@ case "${1:-}" in
     grep -qxF "$paq" "$LISTA" 2>/dev/null || { echo "$paq no está en $LISTA"; exit 3; }
     apt-get update -qq && apt-get install -y --no-install-recommends "$paq" 2>&1 | tail -15
     ;;
+  vaciar-swap)
+    # Devuelve a la RAM lo que quedó en el swap. Solo si hay RAM libre de sobra (si no, no lo toca).
+    disp=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
+    swt=$(awk '/SwapTotal/ {print $2}' /proc/meminfo); swf=$(awk '/SwapFree/ {print $2}' /proc/meminfo)
+    uso=$(( swt - swf ))
+    if [ "$uso" -lt 262144 ]; then echo "Swap casi vacío ($(( uso / 1024 )) MB)"; exit 0; fi
+    if [ "$disp" -lt $(( uso + 1572864 )) ]; then echo "No hay RAM libre suficiente para vaciar el swap (libre $(( disp / 1024 )) MB, swap $(( uso / 1024 )) MB)"; exit 3; fi
+    swapoff -a && swapon -a && echo "Swap vaciado: $(( uso / 1024 )) MB volvieron a la memoria"
+    ;;
   reiniciar-ollama)
     docker compose -f "$COMPOSE" restart ollama 2>&1 | tail -5
     ;;
@@ -66,7 +75,7 @@ case "${1:-}" in
     echo "Programado"
     ;;
   *)
-    echo "Uso: leti-admin limpiar|seguridad|actualizar|smart|instalar PAQUETE|reiniciar-ollama|reiniciar-samba|reiniciar-trabajador|reiniciar-pc" >&2
+    echo "Uso: leti-admin limpiar|seguridad|actualizar|smart|instalar PAQUETE|vaciar-swap|reiniciar-ollama|reiniciar-samba|reiniciar-trabajador|reiniciar-pc" >&2
     exit 2
     ;;
 esac

@@ -361,7 +361,8 @@ export function textoResultado(r) {
       `- Memoria libre: antes ${libre(e.antes)}, ahora **${libre(e.despues)}** de ${gb(e.despues?.total || 0)}.`,
       e.quedan?.length ? `- Sigue cargado: ${e.quedan.map((m) => `${m.nombre} (${gb(m.bytes)})`).join(', ')} — es el que uso para responder.` : '',
       `- Lo que más memoria usa ahora: ${(e.procesos || []).slice(0, 4).map((p) => `${p.nombre} ${gb(p.bytes)}`).join(', ')}.`];
-      if (e.despues?.swapUsado > 2 ** 30) lineas.push(`- El swap sigue en ${gb(e.despues.swapUsado)}: se va vaciando solo a medida que se usa, o de golpe al reiniciar la PC. Si querés vaciarlo ya, en la PC corré \`sudo swapoff -a && sudo swapon -a\` (con más de 5 GB libres).`);
+      if (e.swap) lineas.push(e.swap.codigo === 0 ? `- ${e.swap.salida}.` : e.swap.codigo === 2 ? '- Para vaciar el swap sola me falta actualizar leti-admin en la PC.' : `- El swap: ${e.swap.salida}`);
+      if (!e.swap && e.despues?.swapUsado > 2 ** 30) lineas.push(`- El swap sigue en ${gb(e.despues.swapUsado)}: se va vaciando solo a medida que se usa, o de golpe al reiniciar la PC. Si querés vaciarlo ya, en la PC corré \`sudo swapoff -a && sudo swapon -a\` (con más de 5 GB libres).`);
       if (e.despues && e.despues.disponible < 3 * 2 ** 30) lineas.push('- Todavía queda poca memoria: fijate si hay muchas pestañas abiertas en Helium o algo más corriendo (Open WebUI, por ejemplo).');
       return lineas.filter(Boolean).join('\n');
     }

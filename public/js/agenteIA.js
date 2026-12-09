@@ -62,7 +62,8 @@ function textoRecursos(r) {
   if (r.swapUsadoMB > 256) partes.push(`swap ${gb(r.swapUsadoMB)} GB`);
   if (r.carga != null) partes.push(`carga ${r.carga.toLocaleString('es-AR', { maximumFractionDigits: 1 })} (${r.nucleos} núcleos)`);
   const apretada = r.memDisponibleMB < r.memTotalMB * 0.1 || (r.nucleos && r.carga > r.nucleos * 1.5);
-  return el('span', { class: apretada ? 'texto-alerta' : '' }, partes.join(' · ') + (apretada ? ' · La PC está al límite' : ''));
+  const cuidado = r.cuidado?.texto ? el('div', { class: 'suave chico-texto' }, `Leti cuidó la memoria${r.cuidado.cuando ? ` a las ${new Date(r.cuidado.cuando).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}` : ''}: ${r.cuidado.texto}.`) : null;
+  return el('span', {}, el('span', { class: apretada ? 'texto-alerta' : '' }, partes.join(' · ') + (apretada ? ' · La PC está al límite (Leti la cuida sola cada 5 minutos)' : '')), cuidado);
 }
 
 export function semaforoIA(r) {
@@ -116,6 +117,7 @@ export function panelIA(contenedor) {
           el('dt', {}, 'Ollama'), el('dd', {}, x.info?.version ? (x.info.ollama ? 'Respondiendo' : 'No responde en la PC') : '—'),
           el('dt', {}, 'Trabajador'), el('dd', {}, x.info?.version ? `Versión ${x.info.version}${x.info.maquina ? ` en ${x.info.maquina}` : ''}` : '—'),
           el('dt', {}, 'Recursos'), el('dd', {}, textoRecursos(x.info?.recursos)),
+          x.info?.reinicio ? [el('dt', {}, 'Actualizaciones'), el('dd', { class: 'texto-alerta' }, 'Ubuntu pide reiniciar por actualizaciones: la PC se reinicia sola a las 3:00 (o decile a Leti "reiniciá la PC").')] : null,
           el('dt', {}, 'Leti'), el('dd', {}, x.leti?.estado === 'disponible' ? el('a', { href: '/leti' }, 'Disponible (escuchando todo el día)') : (x.leti?.texto || '—')),
           el('dt', {}, 'Trabajos'), el('dd', {}, `${x.cola.pendientes} esperando · ${x.cola.tomados} en proceso · ${x.cola.hechos24} hechos y ${x.cola.errores24} con error en 24 h`),
           el('dt', {}, 'Biblioteca'), el('dd', {}, textoBiblioteca(x.info?.biblioteca)),

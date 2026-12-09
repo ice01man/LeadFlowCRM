@@ -19,9 +19,16 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { crearEstudio } from './estudio.mjs';
 import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
-import { accionPC, temperatura } from './pc.mjs';
+import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.15.1';
+const VERSION = '1.16.0';
+// Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
+const avisos = []; // [{ id, texto, cuando }]
+let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
+function avisar(texto) {
+  avisos.push({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, texto, cuando: new Date().toISOString() });
+  while (avisos.length > 10) avisos.shift();
+}
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -131,7 +138,7 @@ function cambiarDeModelo(nuevo) {
   modeloEnMemoria = nuevo;
 }
 
-async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens = 90e3, total = 20 * 60e3 } = {}) {
+async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens = 90e3, total = 20 * 60e3, alEscribir = null } = {}) {
   cambiarDeModelo(modeloValido(cuerpo.model));
   const control = new AbortController();
   const cortar = (motivo) => control.abort(new Error(motivo));
@@ -160,6 +167,7 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
         if (j.error) throw new Error(`Ollama: ${j.error}`);
         texto += j.message?.content || '';
       }
+      if (alEscribir && texto) alEscribir(texto);
       clearTimeout(espera);
       espera = setTimeout(() => cortar('El modelo dejó de responder a mitad de camino.'), entreTokens);
     }
@@ -233,7 +241,7 @@ function frenarEstudio() {
   if (estudiando) estudiando.abort();
 }
 
-const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, modelos: modelosInstalados.map((n) => n.replace(/:latest$/, '')), ollama, maquina: os.hostname(), recursos: recursos(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen(), google: google.estado() });
+const info = (ollama) => ({ version: VERSION, modelo: CONF.modelo, modelos: modelosInstalados.map((n) => n.replace(/:latest$/, '')), ollama, maquina: os.hostname(), recursos: { ...recursos(), cuidado: ultimoCuidado }, avisos, reinicio: pideReinicio(), biblioteca: biblioteca.resumen(), estudio: estudio.resumen(), google: google.estado() });
 
 // Modelos instalados en Ollama (se muestran en LeadFlow para elegir con cuál conversa Leti)
 let modelosInstalados = [];
@@ -283,7 +291,7 @@ async function textoDeDocumento(archivo) {
   return JSON.stringify({ archivo, paginas: r.paginas, texto: r.texto.slice(0, 150000) });
 }
 
-async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }) {
+async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }, { alEscribir = null } = {}) {
   const fijo = sistema || '';
   // Lo que cambia en cada mensaje (hora, datos, fragmentos, apuntes) va pegado al último mensaje, no al sistema:
   // así el principio de la charla es igual al anterior y Ollama no lo vuelve a leer.
@@ -312,7 +320,7 @@ async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, form
       for (const a of apuntes) if (!fuentes.some((f) => f.archivo === a.archivo)) fuentes.push({ archivo: a.archivo, materia: a.materia, pagina: a.pagina });
     }
     // Menos texto para leer = respuesta más rápida en la PC: hasta 4 fragmentos, cada uno recortado
-    encontrados = encontrados.slice(0, 4).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
+    encontrados = encontrados.slice(0, modoBiblio === 'auto' && !documento ? 2 : 4).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
@@ -335,7 +343,7 @@ async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, form
     messages: [{ role: 'system', content: extra && !(historial.length && historial.at(-1).role === 'user') ? `${fijo}\n\n${extra}` : fijo }, ...historial],
     ...(formato ? { format: formato } : {}),
     options: { temperature: formato ? 0 : 0.6, num_predict: Math.min(Number(maxTokens) || 700, 1500), num_ctx: 4096 },
-  });
+  }, { alEscribir: formato ? null : alEscribir });
   return { texto: String(contenido || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim(), fuentes };
 }
 
@@ -500,7 +508,16 @@ async function resolver(t) {
     let texto;
     let fuentes = [];
     if (t.tipo === 'redactar_mensaje') texto = await redactar(t.entrada || {});
-    else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') ({ texto, fuentes } = await responderLeti(t.entrada || {}));
+    else if (t.tipo === 'leti_chat' || t.tipo === 'leti_intencion') {
+      // Lo que va escribiendo se manda cada 3 s: en LeadFlow ves la respuesta mientras se escribe
+      let ultimoParcial = 0;
+      const alEscribir = t.tipo === 'leti_chat' ? (parcial) => {
+        if (Date.now() - ultimoParcial < 3000) return;
+        ultimoParcial = Date.now();
+        leadflow(`/trabajos/${t.id}/avance`, { parcial: parcial.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').slice(0, 8000) }).catch(() => null);
+      } : null;
+      ({ texto, fuentes } = await responderLeti(t.entrada || {}, { alEscribir }));
+    }
     else if (t.tipo === 'leti_documento' && t.entrada?.accion === 'texto') texto = await textoDeDocumento(t.entrada.archivo);
     else if (t.tipo === 'leti_documento') texto = await guardarDocumento(t.entrada || {});
     else if (t.tipo === 'google') texto = JSON.stringify(await google.accion(t.entrada || {}));
@@ -561,17 +578,22 @@ async function escucha() {
 
 /** Carga el modelo en memoria al arrancar, para que el primer mensaje no espere la lectura del disco. */
 async function precargar() {
-  try {
-    const r = await fetch(`${CONF.ollama}/api/generate`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: CONF.modelo, keep_alive: -1 }), signal: AbortSignal.timeout(5 * 60e3),
-    });
-    if (r.ok) log(`Modelo ${CONF.modelo} cargado en memoria.`);
-  } catch (e) { log(`No se pudo precargar el modelo: ${e.message}`); }
+  // Al prender la PC, Ollama puede tardar en arrancar: reintenta durante unos minutos
+  for (let intento = 1; intento <= 12; intento++) {
+    try {
+      const r = await fetch(`${CONF.ollama}/api/generate`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: CONF.modelo, keep_alive: -1 }), signal: AbortSignal.timeout(5 * 60e3),
+      });
+      if (r.ok) { modeloEnMemoria = modeloValido(CONF.modelo); log(`Modelo ${CONF.modelo} cargado en memoria.`); return; }
+    } catch { /* Ollama todavía no responde */ }
+    await dormir(15e3);
+  }
+  log('No se pudo precargar el modelo: Ollama no respondió en 3 minutos (se carga con el primer mensaje).');
 }
 
 async function escucharLeti() {
-  await precargar();
+  precargar(); // en paralelo: la escucha arranca ya, aunque Ollama tarde
   let espera = 0;
   for (;;) {
     try {
@@ -604,6 +626,31 @@ if (unaVez) {
 }
 
 escucharLeti(); // corre en paralelo, todo el día
+// Leti cuida la memoria cada 5 minutos, cuando no está respondiendo: descarga modelos que no usa, vacía el swap
+// si sobra RAM y, como último recurso, reinicia Ollama. Lo que hace te lo cuenta en el chat.
+async function cuidar() {
+  if (iaEnCurso.size) return;
+  try {
+    const r = await cuidarMemoria({ mantener: modeloEnMemoria || CONF.modelo, tranquila: Date.now() - ultimoUsoIA > 5 * 60e3 });
+    if (r) {
+      ultimoCuidado = { texto: r.hechos.join('; '), cuando: new Date().toISOString() };
+      log(`Memoria: ${ultimoCuidado.texto}.`);
+      avisar(`Cuidé la memoria de la PC: ${ultimoCuidado.texto}.`);
+    }
+  } catch (e) { log(`Memoria: no pude revisarla (${e.message}).`); }
+}
+// Si la PC acaba de prenderse, avisa por qué (a la madrugada, casi siempre por actualizaciones de Ubuntu)
+if (os.uptime() < 20 * 60) {
+  const prendida = new Date(Date.now() - os.uptime() * 1000);
+  const hora = Number(new Intl.DateTimeFormat('es-AR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(prendida));
+  const a = actualizadoHace(30);
+  const hhmm = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }).format(prendida);
+  avisar(hora >= 2 && hora < 5 && a
+    ? `La PC se reinició sola a las ${hhmm} para terminar de instalar actualizaciones de Ubuntu (${a.total} paquetes${a.simples.length ? `, entre ellos ${a.simples.join(', ')}` : ''}). Ya estoy andando de nuevo.`
+    : `La PC se prendió a las ${hhmm}. Ya estoy andando.`);
+}
+setTimeout(cuidar, 60e3);
+setInterval(cuidar, 5 * 60e3);
 // La biblioteca se revisa al arrancar y cada 10 minutos (indexa lo nuevo, quita lo borrado).
 const revisarBiblioteca = () => {
   biblioteca.revisar().catch((e) => log(`Biblioteca: ${e.message}`));

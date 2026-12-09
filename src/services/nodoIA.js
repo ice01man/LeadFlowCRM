@@ -189,8 +189,14 @@ const limpiarInfo = (info = {}) => ({
       swapUsadoMB: numero(info.recursos.swapUsadoMB, 1e7),
       carga: numero(info.recursos.carga, 1000),
       nucleos: numero(info.recursos.nucleos, 1024),
+      cuidado: info.recursos.cuidado && typeof info.recursos.cuidado === 'object'
+        ? { texto: String(info.recursos.cuidado.texto || '').slice(0, 200), cuando: String(info.recursos.cuidado.cuando || '').slice(0, 40) } : null,
     },
   } : {}),
+  // Avisos de la PC para el chat (memoria cuidada, reinicio por actualizaciones) y si Ubuntu pide reiniciar
+  avisos: (Array.isArray(info.avisos) ? info.avisos : []).slice(-10).filter((a) => a && a.id && a.texto)
+    .map((a) => ({ id: String(a.id).slice(0, 40), texto: String(a.texto).slice(0, 500), cuando: String(a.cuando || '').slice(0, 40) })),
+  reinicio: info.reinicio && typeof info.reinicio === 'object' ? { paquetes: (Array.isArray(info.reinicio.paquetes) ? info.reinicio.paquetes : []).slice(0, 8).map((p) => String(p).slice(0, 60)) } : null,
   // Google Calendar: si está conectado en la PC, y tus próximos eventos (para "¿qué tengo mañana?").
   ...(info.google && typeof info.google === 'object' ? {
     google: {
@@ -269,15 +275,18 @@ async function tomarTrabajos(filtro, reservaMinutos, ahora) {
  * La PC avisa que sigue con un trabajo largo (renueva la reserva para que no se le vuelva a ofrecer)
  * y, si manda un texto, cómo viene ("Instalando 40 de 121…").
  */
+// Quien quiera enterarse de lo que informa la PC (avisos para el chat de Leti)
+let alInfoFn = null;
+export function alInfo(fn) { alInfoFn = fn; }
 const alAvanzar = new Map();
 export function alAvanzarTipo(tipo, fn) { alAvanzar.set(tipo, fn); }
-export async function avance(id, { texto } = {}, ahora = new Date()) {
+export async function avance(id, { texto, parcial } = {}, ahora = new Date()) {
   const t = await db.plataforma.trabajosIA.get(id).catch(() => null);
   if (!t) return { seguir: false };
   if (t.estado !== 'tomado') return { seguir: false }; // cancelado ("Detener") o ya resuelto
   await db.plataforma.trabajosIA.update(t._id, { tomadoEn: ahora });
   const fn = alAvanzar.get(t.tipo);
-  if (fn && texto) await fn(t, String(texto).slice(0, 200)).catch(() => null);
+  if (fn && (texto || parcial)) await fn(t, texto ? String(texto).slice(0, 200) : '', { parcial: typeof parcial === 'string' ? parcial.slice(0, 8000) : '' }).catch(() => null);
   return { seguir: true };
 }
 
@@ -288,6 +297,7 @@ export async function avance(id, { texto } = {}, ahora = new Date()) {
 export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}) {
   const ahora = () => new Date();
   await db.plataforma.nodosIA.update(nodo._id, { ultimoLatido: ahora(), ultimaEscucha: ahora(), ...(info && typeof info === 'object' ? { info: limpiarInfo(info) } : {}) });
+  if (info && typeof info === 'object' && alInfoFn) await alInfoFn(nodo, limpiarInfo(info)).catch(() => null);
   const filtro = { tipo: { $in: TIPOS_ESCUCHA } };
   let trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
   if (trabajos.length || esperaMs <= 0) return { trabajos };

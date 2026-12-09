@@ -16,7 +16,9 @@ const nodoSchema = new Schema({
   ultimoLatido: { type: Date, default: null },
   info: { type: Schema.Types.Mixed, default: {} },           // versión del trabajador, modelo, si Ollama responde
   ultimaEscucha: { type: Date, default: null },              // última vez que la PC quedó escuchando a Leti
-  leti: { type: Schema.Types.Mixed, default: {} },           // { instrucciones } personalidad de Leti
+  leti: { type: Schema.Types.Mixed, default: {} },
+  avisosVistos: { type: [String], default: [] },             // avisos de la PC que ya pasaron al chat
+  reinicioAvisado: { type: Boolean, default: false },           // { instrucciones } personalidad de Leti
 }, { timestamps: true, minimize: false });
 
 export default mongoose.models.NodoIA || mongoose.model('NodoIA', nodoSchema, 'nodos_ia');

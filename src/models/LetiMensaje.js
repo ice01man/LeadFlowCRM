@@ -17,6 +17,7 @@ const mensajeSchema = new Schema({
   segundos: { type: Number, default: null },        // cuánto tardó la PC en responder
   pcTareaId: { type: String, default: '' },          // si Leti propone algo en la PC y espera tu aprobación
   avance: { type: String, default: '' },
+  parcial: { type: String, default: '' },     // lo que Leti va escribiendo (se ve mientras responde)
   propuestas: { type: Schema.Types.Mixed, default: null }, // acciones de un diagnóstico: { organizacionId, nombre, items: [{ id, titulo, destino }] }             // cómo viene una tarea larga de la PC ("Instalando 40 de 121…")
 }, { timestamps: true, minimize: false });
 
