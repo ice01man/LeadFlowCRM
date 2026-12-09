@@ -12,6 +12,7 @@ const sinAcentos = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 
 export const ACCIONES = {
   estado: { nivel: 'sola', nombre: 'Revisar la PC' },
+  liberar_memoria: { nivel: 'sola', nombre: 'Liberar memoria' },
   disco: { nivel: 'sola', nombre: 'Revisar los discos' },
   servicios: { nivel: 'sola', nombre: 'Revisar los servicios' },
   actualizaciones: { nivel: 'sola', nombre: 'Ver actualizaciones' },
@@ -126,6 +127,7 @@ export function interpretar(textoOriginal = '') {
   if (new RegExp(String.raw`^hay\s+actualizaciones(?:\s+(?:pendientes|para\s+${PC}|de\s+ubuntu))?$`).test(t)) return { tipo: 'accion', accion: 'actualizaciones' };
   if (/^instala\s+(?:las\s+)?(?:actualizaciones\s+de\s+seguridad|parches\s+de\s+seguridad)$/.test(t)) return { tipo: 'accion', accion: 'seguridad' };
   if (new RegExp(String.raw`^(?:actualiza|actualizar)\s+(?:${PC}|el\s+sistema|todo)$|^instala\s+(?:todas\s+)?las\s+actualizaciones$`).test(t)) return { tipo: 'accion', accion: 'actualizar' };
+  if (/^(?:(?:libera|liberame|liberar|limpia|limpiame|vacia|vaciame|baja|bajame|despeja)\s+(?:un\s+poco\s+(?:de\s+)?|la\s+|algo\s+de\s+)?(?:memoria|ram)(?:\s+de\s+la\s+(?:pc|compu))?|descarga(?:me)?\s+(?:los\s+)?modelos\s+que\s+no\s+(?:uses|usas|se\s+usan)|la\s+pc\s+esta\s+(?:al\s+limite|sin\s+memoria|lenta\s+de\s+memoria))$/.test(t)) return { tipo: 'accion', accion: 'liberar_memoria' };
   if (new RegExp(String.raw`^(?:limpia|limpiar|libera(?:\s+espacio\s+en)?|hace\s+(?:una\s+)?limpieza\s+de)\s+(?:${PC}|el\s+disco|espacio)$`).test(t)) return { tipo: 'accion', accion: 'limpiar' };
   if ((x = /^instala(?:me|r)?\s+(?:el\s+(?:programa|paquete)\s+)?([a-z0-9][a-z0-9+.-]{1,60})(?:\s+en\s+la\s+(?:pc|compu))?$/.exec(t)) && !/^(?:las|los|todas|todo|actualizaciones|parches)$/.test(x[1])) return { tipo: 'accion', accion: 'instalar', paquete: x[1] };
   if (/^(?:que\s+(?:tenes|hay|tengo)\s+(?:pendiente\s+)?(?:para|de)\s+aprobar|que\s+(?:tenes|hay)\s+pendiente\s+de\s+aprobacion|pendientes\s+de\s+aprobacion|que\s+espera\s+mi\s+(?:ok|aprobacion))$/.test(t)) return { tipo: 'pendientes' };
@@ -350,6 +352,18 @@ export function textoResultado(r) {
       const al = alertas(e);
       lineas.push(al.length ? `\n**Para revisar:**\n${al.map((x) => `- ${x}`).join('\n')}` : '\nTodo en orden. 🙂');
       return lineas.join('\n');
+    }
+    case 'liberar_memoria': {
+      const libre = (m) => gb(m?.disponible || 0);
+      const lineas = [e.descargados?.length
+        ? `Saqué de la memoria ${e.descargados.map((m) => `${m.nombre} (${gb(m.bytes)})`).join(', ')}: no se estaba usando.`
+        : 'No había modelos de más cargados.',
+      `- Memoria libre: antes ${libre(e.antes)}, ahora **${libre(e.despues)}** de ${gb(e.despues?.total || 0)}.`,
+      e.quedan?.length ? `- Sigue cargado: ${e.quedan.map((m) => `${m.nombre} (${gb(m.bytes)})`).join(', ')} — es el que uso para responder.` : '',
+      `- Lo que más memoria usa ahora: ${(e.procesos || []).slice(0, 4).map((p) => `${p.nombre} ${gb(p.bytes)}`).join(', ')}.`];
+      if (e.despues?.swapUsado > 2 ** 30) lineas.push(`- El swap sigue en ${gb(e.despues.swapUsado)}: se va vaciando solo a medida que se usa, o de golpe al reiniciar la PC. Si querés vaciarlo ya, en la PC corré \`sudo swapoff -a && sudo swapon -a\` (con más de 5 GB libres).`);
+      if (e.despues && e.despues.disponible < 3 * 2 ** 30) lineas.push('- Todavía queda poca memoria: fijate si hay muchas pestañas abiertas en Helium o algo más corriendo (Open WebUI, por ejemplo).');
+      return lineas.filter(Boolean).join('\n');
     }
     case 'disco':
       return [...(e.discos || []).map((d) => `- ${d.punto}: ${gb(d.libre)} libres de ${gb(d.total)} (${pct(d.usado, d.total)}% usado)`),

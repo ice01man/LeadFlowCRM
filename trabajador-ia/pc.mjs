@@ -191,10 +191,24 @@ async function velocidad() {
 // ---------- Ejecutar ----------
 
 /** Resuelve una acción de mantenimiento y devuelve un JSON (texto) con el resultado. */
-export async function accionPC({ accion, comando } = {}, avisar = null) {
+// Saca de la memoria los modelos de Ollama que no se están usando (todos menos "mantener").
+async function liberarMemoria(mantener = '') {
+  const antes = memoria();
+  let cargados = [];
+  try { cargados = ((await (await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(5000) })).json()).models || []).map((m) => ({ nombre: m.name, bytes: m.size })); } catch { /* Ollama no responde */ }
+  const sobra = cargados.filter((m) => m.nombre !== mantener && m.nombre !== `${mantener}:latest`);
+  for (const m of sobra) {
+    await fetch('http://127.0.0.1:11434/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: m.nombre, keep_alive: 0 }), signal: AbortSignal.timeout(30e3) }).catch(() => null);
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  return { antes, despues: memoria(), descargados: sobra, quedan: cargados.filter((m) => !sobra.includes(m)), procesos: await procesos() };
+}
+
+export async function accionPC({ accion, comando, mantener } = {}, avisar = null) {
   const r = (datos) => JSON.stringify({ accion, ...datos });
   switch (accion) {
     case 'estado': return r(await estado());
+    case 'liberar_memoria': return r(await liberarMemoria(mantener));
     case 'disco': return r({ discos: await discos(), salud: await salud().catch((e) => ({ error: e.message })) });
     case 'servicios': return r({ servicios: await servicios() });
     case 'velocidad': { const [w, local] = await Promise.all([wifi(), pingRouter()]); return r({ internet: await velocidad(), wifi: w, local }); }

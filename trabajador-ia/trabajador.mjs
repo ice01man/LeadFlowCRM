@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura } from './pc.mjs';
 
-const VERSION = '1.15.0';
+const VERSION = '1.15.1';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -120,7 +120,19 @@ let calentita = false; // el estudio está frenado por temperatura (hasta que ba
  * - entreTokens: cuánto puede quedarse callado una vez que empezó.
  * - total: tope de seguridad.
  */
+// Un solo modelo en memoria: si se cambia de modelo (selector de LeadFlow), el anterior se descarga
+let modeloEnMemoria = '';
+function cambiarDeModelo(nuevo) {
+  if (modeloEnMemoria && modeloEnMemoria !== nuevo) {
+    const viejo = modeloEnMemoria;
+    fetch(`${CONF.ollama}/api/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: viejo, keep_alive: 0 }), signal: AbortSignal.timeout(30e3) })
+      .then(() => log(`Memoria: descargué ${viejo} (ahora se usa ${nuevo}).`)).catch(() => null);
+  }
+  modeloEnMemoria = nuevo;
+}
+
 async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens = 90e3, total = 20 * 60e3 } = {}) {
+  cambiarDeModelo(modeloValido(cuerpo.model));
   const control = new AbortController();
   const cortar = (motivo) => control.abort(new Error(motivo));
   let espera = setTimeout(() => cortar('El modelo tardó demasiado en empezar a responder (la PC puede estar muy ocupada).'), primerToken);
@@ -500,7 +512,7 @@ async function resolver(t) {
       const pausado = estudio.pausar(t.entrada.comando === 'pausar');
       if (pausado && estudiando) estudiando.abort();
       texto = JSON.stringify({ accion: 'estudio', pausado, ...estudio.resumen() });
-    } else if (t.tipo === 'pc_sistema') texto = await accionPC(t.entrada || {}, avisar);
+    } else if (t.tipo === 'pc_sistema') texto = await accionPC({ ...(t.entrada || {}), mantener: CONF.modelo }, avisar);
     else throw new Error(`Tipo de trabajo desconocido: ${t.tipo}`);
     if (!texto) throw new Error('El modelo devolvió un texto vacío');
     await leadflow(`/trabajos/${t.id}`, { texto, ...(fuentes.length ? { fuentes } : {}) });
