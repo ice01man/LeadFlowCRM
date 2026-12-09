@@ -214,7 +214,9 @@ const limpiarInfo = (info = {}) => ({
       documentos: numero(info.estudio.documentos, 1e6),
       terminados: numero(info.estudio.terminados, 1e6),
       estudiando: info.estudio.estudiando && typeof info.estudio.estudiando === 'object'
-        ? { archivo: String(info.estudio.estudiando.archivo || '').slice(0, 120), materia: String(info.estudio.estudiando.materia || '').slice(0, 80) } : null,
+        ? { archivo: String(info.estudio.estudiando.archivo || '').slice(0, 120), materia: String(info.estudio.estudiando.materia || '').slice(0, 80), repaso: info.estudio.estudiando.repaso === true } : null,
+      repaso: info.estudio.repaso && typeof info.estudio.repaso === 'object'
+        ? { modelo: String(info.estudio.repaso.modelo || '').slice(0, 80), hechos: numero(info.estudio.repaso.hechos, 1e6) || 0, total: numero(info.estudio.repaso.total, 1e6) || 0 } : null,
       hoy: (Array.isArray(info.estudio.hoy) ? info.estudio.hoy : []).slice(0, 20)
         .map((x) => ({ archivo: String(x?.archivo || '').slice(0, 120), materia: String(x?.materia || '').slice(0, 80) })).filter((x) => x.archivo),
       motivo: String(info.estudio.motivo || '').slice(0, 80),

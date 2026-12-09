@@ -230,3 +230,53 @@ export async function resumen(usuario, mes = mesActual()) {
     categorias: CATEGORIAS,
   };
 }
+
+
+// ---------- Vista anual ----------
+
+/**
+ * El año mes por mes y por categoría (en pesos), comparado con los mismos meses del año anterior.
+ * Igual que en el historial, un mes sin movimientos queda en cero (salvo el mes en curso, que suma sus fijos).
+ */
+export async function anual(usuario, anio = Number(mesActual().slice(0, 4))) {
+  const a = Number(anio);
+  if (!Number.isInteger(a) || a < 2000 || a > 2100) throw badRequest('Año inválido.');
+  const actual = mesActual();
+  const fijos = await listarFijos(usuario);
+  const delAnio = async (y) => Promise.all(Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`).map(async (m) => {
+    if (m > actual) return { mes: m, futuro: true, c: null, conDatos: false };
+    const movs = await movimientosDelMes(usuario, m);
+    const conDatos = movs.length > 0;
+    return { mes: m, futuro: false, conDatos, c: calcularMes(movs, conDatos || m === actual ? fijos : [], 'ARS', m) };
+  }));
+  const [este, previo] = await Promise.all([delAnio(a), delAnio(a - 1)]);
+  // Comparación justa: solo los meses que tienen datos en los dos años
+  const pares = este.map((x, i) => !x.futuro && x.conDatos && previo[i].conDatos);
+  const hasta = pares.filter(Boolean).length;
+  const suma = (lista, k, soloPares = false) => lista.reduce((t, x, i) => t + (x.c && (!soloPares || pares[i]) ? x.c[k] : 0), 0);
+  const cats = new Map();
+  for (const [i, x] of este.entries()) for (const k of x.c?.categorias || []) {
+    const v = cats.get(k.categoria) || { categoria: k.categoria, porMes: Array(12).fill(0), total: 0, anterior: 0 };
+    v.porMes[i] += k.monto; v.total += k.monto; cats.set(k.categoria, v);
+  }
+  for (const [i, x] of este.entries()) for (const k of x.c?.categorias || []) if (pares[i]) { const v = cats.get(k.categoria); v.comparable = (v.comparable || 0) + k.monto; }
+  for (const [i, x] of previo.entries()) for (const k of x.c?.categorias || []) {
+    if (!pares[i]) continue;
+    const v = cats.get(k.categoria) || { categoria: k.categoria, porMes: Array(12).fill(0), total: 0, anterior: 0 };
+    v.anterior += k.monto; cats.set(k.categoria, v);
+  }
+  const variacion = (ahora, antes) => (antes > 0 ? (ahora - antes) / antes : null);
+  const totales = { ingresos: suma(este, 'ingresos'), gastos: suma(este, 'gastos'), resultado: suma(este, 'resultado') };
+  const comparables = { ingresos: suma(este, 'ingresos', true), gastos: suma(este, 'gastos', true), resultado: suma(este, 'resultado', true) };
+  const anteriores = { ingresos: suma(previo, 'ingresos', true), gastos: suma(previo, 'gastos', true), resultado: suma(previo, 'resultado', true) };
+  return {
+    anio: a,
+    mesesComparados: hasta,
+    conDatosAnterior: hasta > 0,
+    mesesPares: pares.map((p, i) => (p ? este[i].mes : null)).filter(Boolean),
+    meses: este.map((x) => ({ mes: x.mes, futuro: x.futuro, conDatos: x.conDatos, ingresos: x.c?.ingresos || 0, gastos: x.c?.gastos || 0, resultado: x.c?.resultado || 0 })),
+    totales, comparables, anteriores,
+    variacion: { ingresos: variacion(comparables.ingresos, anteriores.ingresos), gastos: variacion(comparables.gastos, anteriores.gastos) },
+    categorias: [...cats.values()].filter((c) => c.total || c.anterior).map((c) => ({ ...c, comparable: c.comparable || 0, variacion: variacion(c.comparable || 0, c.anterior) })).sort((x, y) => y.total - x.total),
+  };
+}

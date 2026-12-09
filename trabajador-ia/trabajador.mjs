@@ -19,9 +19,9 @@ import { crearBiblioteca } from './biblioteca.mjs';
 import { crearEstudio } from './estudio.mjs';
 import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
-import { accionPC } from './pc.mjs';
+import { accionPC, temperatura } from './pc.mjs';
 
-const VERSION = '1.14.1';
+const VERSION = '1.15.0';
 const carpeta = path.dirname(fileURLToPath(import.meta.url));
 
 // Configuración: variables de entorno o el archivo trabajador.env de la misma carpeta.
@@ -108,7 +108,11 @@ const ESTUDIO = {
   cargaMax: Number(process.env.ESTUDIO_CARGA_MAX) || 0.7,                               // carga por núcleo máxima (si hay otra cosa pesada, espera)
   discoMin: Number(process.env.ESTUDIO_DISCO_MIN) || 10,                                // % libre mínimo del SSD
   esperaTrasChat: (Number(process.env.ESTUDIO_ESPERA_CHAT_MIN) || 3) * 60e3,           // después de hablar con Leti, espera un rato antes de seguir
+  tempMax: Number(process.env.ESTUDIO_TEMP_MAX) || 80,                                  // °C del procesador: si pasa, pausa
+  tempSigue: Number(process.env.ESTUDIO_TEMP_SIGUE) || 70,                              // °C: vuelve a estudiar cuando baja de esto
+  repasar: !/^(no|0|false)$/i.test(process.env.ESTUDIO_REPASO || 'si'),                 // repasar con el modelo actual lo estudiado con otro
 };
+let calentita = false; // el estudio está frenado por temperatura (hasta que baje de tempSigue)
 /**
  * Chat con Ollama recibiendo la respuesta de a pedacitos (stream). Así no hay un tope fijo de 5 minutos:
  * mientras el modelo siga escribiendo, se espera; solo se corta si se queda callado.
@@ -164,7 +168,7 @@ async function pensar({ sistema, texto, maxTokens = 400, signal }) {
     options: { temperature: 0.2, num_predict: maxTokens, num_ctx: 4096 },
   }, { signal });
 }
-const estudio = crearEstudio({ archivoDb: BIBLIOTECA_DB, pensar, log, estadoArchivo: path.join(carpeta, 'estudio.estado') });
+const estudio = crearEstudio({ archivoDb: BIBLIOTECA_DB, pensar, log, estadoArchivo: path.join(carpeta, 'estudio.estado'), modelo: () => CONF.modelo, repasar: ESTUDIO.repasar });
 let estudiando = null;           // AbortController del paso en curso
 let proximoEstudio = 0;          // cuándo puede volver a estudiar (descanso para respetar el % de CPU)
 let ultimoUsoIA = 0;             // última vez que se usó el modelo para el chat
@@ -177,6 +181,12 @@ function motivoParaNoEstudiar(ahora = Date.now()) {
   if (iaEnCurso.size) return 'atendiendo el chat';
   if (ahora - ultimoUsoIA < ESTUDIO.esperaTrasChat) return 'esperando después de una charla';
   if (ahora < proximoEstudio) return 'descansando (límite de CPU)';
+  const t = temperatura();
+  if (t != null) {
+    if (!calentita && t >= ESTUDIO.tempMax) { calentita = true; log(`Estudio: pausa por temperatura (${Math.round(t)} °C).`); }
+    else if (calentita && t < ESTUDIO.tempSigue) { calentita = false; log(`Estudio: la temperatura bajó (${Math.round(t)} °C), sigo.`); }
+    if (calentita) return `el procesador está caliente (${Math.round(t)} °C): sigo cuando baje de ${ESTUDIO.tempSigue} °C`;
+  }
   const r = recursos();
   if (r.nucleos && r.carga / r.nucleos > ESTUDIO.cargaMax) return 'la PC está ocupada con otra cosa';
   if (r.memDisponibleMB < ESTUDIO.ramMinMB) return 'poca memoria libre';

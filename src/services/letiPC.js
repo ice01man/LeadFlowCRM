@@ -601,9 +601,10 @@ async function textoEstudio(soloHoy = false) {
   if (!e.documentos) return 'La biblioteca está vacía: no tengo nada para estudiar. Adjuntame documentos con el 📎 o copialos en la carpeta Biblioteca.';
   const l = [`Estudié el **${e.porcentaje} %** de la biblioteca: terminé ${e.terminados} de ${e.documentos} documento${e.documentos === 1 ? '' : 's'}.`];
   if (e.pausado) l.push('El estudio está en pausa. Decime "seguí estudiando" para retomarlo.');
-  else if (e.estudiando) l.push(`Ahora estoy leyendo ${e.estudiando.archivo} (${e.estudiando.materia}).`);
+  else if (e.estudiando && !e.estudiando.repaso) l.push(`Ahora estoy leyendo ${e.estudiando.archivo} (${e.estudiando.materia}).`);
   else if (e.porcentaje >= 100) l.push('Ya estudié todo: podés sumar más documentos cuando quieras.');
   else if (e.motivo) l.push(`En este momento no estoy estudiando: ${e.motivo}.`);
-  if (e.porcentaje < 100 && !e.pausado) l.push('Estudio cuando la PC está libre, sin pasar los límites de CPU y memoria, y freno cuando me hablás.');
+  if (e.repaso?.total && e.repaso.hechos < e.repaso.total) l.push(`Además estoy repasando con ${e.repaso.modelo} lo que estudié con el modelo anterior, para mejorar mis apuntes: llevo ${e.repaso.hechos} de ${e.repaso.total} documentos${e.estudiando?.repaso ? ` (ahora ${e.estudiando.archivo})` : ''}.`);
+  if (e.porcentaje < 100 && !e.pausado) l.push('Estudio cuando la PC está libre, sin pasar los límites de CPU, memoria ni temperatura (paro si el procesador pasa de 80 °C), y freno cuando me hablás.');
   return l.join('\n');
 }

@@ -5,6 +5,7 @@ import * as excel from '../services/finanzasExcel.js';
 
 export function montarFinanzas(plataforma) {
   plataforma.get('/finanzas', async (req, res) => res.json(await finanzas.resumen(req.usuario, req.query.mes || finanzas.mesActual())));
+  plataforma.get('/finanzas/anual', async (req, res) => res.json(await finanzas.anual(req.usuario, req.query.anio || finanzas.mesActual().slice(0, 4))));
   plataforma.post('/finanzas/movimientos', async (req, res) => res.status(201).json(await finanzas.crearMovimiento(req.usuario, req.body || {})));
   plataforma.put('/finanzas/movimientos/:id', async (req, res) => res.json(await finanzas.actualizarMovimiento(req.usuario, req.params.id, req.body || {})));
   plataforma.delete('/finanzas/movimientos/:id', async (req, res) => res.json(await finanzas.borrarMovimiento(req.usuario, req.params.id)));

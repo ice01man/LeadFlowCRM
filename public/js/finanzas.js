@@ -382,6 +382,62 @@ function vistaExcel(v, contenido) {
     el('div', { class: 'acciones' }, boton));
 }
 
+// ---------- El año ----------
+let anioVista = Number(mes.slice(0, 4));
+const corto = (n) => {
+  const a = Math.abs(n || 0);
+  const f = (v, d) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: d }).format(v);
+  return a >= 1e6 ? `${n < 0 ? '−' : ''}${f(a / 1e6, 2)} M` : a >= 1e3 ? `${n < 0 ? '−' : ''}${f(a / 1e3, 0)} mil` : a ? f(n, 0) : '—';
+};
+const pctCambio = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(v * 100)} %`);
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function seccionAnual() {
+  const sec = el('section', { class: 'seccion' }, el('h2', {}, `El año ${anioVista}`), el('p', { class: 'suave' }, 'Cargando…'));
+  dibujarAnual(sec);
+  return sec;
+}
+
+async function dibujarAnual(sec) {
+  let a;
+  try { a = await api('GET', `/plataforma/finanzas/anual?anio=${anioVista}`); } catch (e) { poner(vaciar(sec), el('h2', {}, `El año ${anioVista}`), el('p', { class: 'suave' }, e.message)); return; }
+  const antes = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Año anterior' }, '‹');
+  const despues = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Año siguiente', disabled: anioVista >= Number(hoyMes().slice(0, 4)) }, '›');
+  antes.addEventListener('click', () => { anioVista -= 1; dibujarAnual(sec); });
+  despues.addEventListener('click', () => { anioVista += 1; dibujarAnual(sec); });
+  const previo = a.anio - 1;
+  const comparar = (k, bueno) => {
+    if (!a.conDatosAnterior) return '';
+    const v = a.variacion[k];
+    return v == null ? '' : ` · ${pctCambio(v)} vs ${previo}${bueno != null ? (bueno(v) ? ' ✓' : '') : ''}`;
+  };
+  const resumen = el('div', { class: 'anual-totales' },
+    el('div', {}, el('span', { class: 'suave' }, 'Entró'), el('strong', { class: 'texto-ganado' }, plata(a.totales.ingresos)), el('span', { class: 'suave chico-texto' }, comparar('ingresos'))),
+    el('div', {}, el('span', { class: 'suave' }, 'Se gastó'), el('strong', {}, plata(a.totales.gastos)), el('span', { class: 'suave chico-texto' }, comparar('gastos'))),
+    el('div', {}, el('span', { class: 'suave' }, 'Resultado'), el('strong', { class: a.totales.resultado < 0 ? 'texto-perdido' : 'texto-ganado' }, plata(a.totales.resultado)),
+      el('span', { class: 'suave chico-texto' }, a.conDatosAnterior ? ` · ${previo}: ${plata(a.anteriores.resultado)}` : '')));
+  const cab = el('tr', {}, el('th', {}, 'Categoría'), MESES_CORTOS.map((m) => el('th', { class: 'num' }, m)), el('th', { class: 'num' }, 'Total'),
+    a.conDatosAnterior ? [el('th', { class: 'num' }, String(previo)), el('th', { class: 'num' }, 'Cambio')] : null);
+  const celdasMes = (valores) => valores.map((v, i) => el('td', { class: `num ${a.meses[i].futuro ? 'suave' : ''}` }, a.meses[i].futuro ? '' : corto(v)));
+  const filaIngresos = el('tr', { class: 'fila-ingresos' }, el('td', {}, el('strong', {}, 'Ingresos')), celdasMes(a.meses.map((m) => m.ingresos)),
+    el('td', { class: 'num texto-ganado' }, el('strong', {}, corto(a.totales.ingresos))),
+    a.conDatosAnterior ? [el('td', { class: 'num suave' }, corto(a.anteriores.ingresos)), el('td', { class: 'num' }, pctCambio(a.variacion.ingresos))] : null);
+  const filas = a.categorias.map((c) => el('tr', {}, el('td', {}, c.categoria), celdasMes(c.porMes), el('td', { class: 'num' }, el('strong', {}, corto(c.total))),
+    a.conDatosAnterior ? [el('td', { class: 'num suave' }, corto(c.anterior)), el('td', { class: `num ${c.variacion > 0.1 ? 'texto-perdido' : c.variacion < -0.1 ? 'texto-ganado' : ''}` }, pctCambio(c.variacion) || (c.anterior ? '' : 'nuevo'))] : null));
+  const filaGastos = el('tr', { class: 'fila-total' }, el('td', {}, el('strong', {}, 'Gastos')), celdasMes(a.meses.map((m) => m.gastos)), el('td', { class: 'num' }, el('strong', {}, corto(a.totales.gastos))),
+    a.conDatosAnterior ? [el('td', { class: 'num suave' }, corto(a.anteriores.gastos)), el('td', { class: 'num' }, pctCambio(a.variacion.gastos))] : null);
+  const filaResultado = el('tr', { class: 'fila-total' }, el('td', {}, el('strong', {}, 'Resultado')), a.meses.map((m) => el('td', { class: `num ${m.futuro || !m.conDatos ? '' : m.resultado < 0 ? 'texto-perdido' : 'texto-ganado'}` }, m.futuro ? '' : corto(m.resultado))),
+    el('td', { class: `num ${a.totales.resultado < 0 ? 'texto-perdido' : 'texto-ganado'}` }, el('strong', {}, corto(a.totales.resultado))),
+    a.conDatosAnterior ? [el('td', { class: 'num suave' }, corto(a.anteriores.resultado)), el('td', {})] : null);
+  poner(vaciar(sec),
+    el('div', { class: 'encabezado-seccion' }, el('h2', {}, `El año ${a.anio}`), el('div', { class: 'acciones navegar-mes' }, antes, el('strong', {}, String(a.anio)), despues)),
+    el('p', { class: 'sub' }, a.conDatosAnterior
+      ? `Total por categoría, mes a mes. El cambio compara solo los meses con datos en los dos años (${a.mesesPares.map((m) => MESES_CORTOS[Number(m.slice(5, 7)) - 1]).join(', ')}): la columna ${previo} es lo de esos meses. En rojo, lo que subió más de un 10 %.`
+      : `Total por categoría, mes a mes. No hay datos de ${previo} para comparar (podés importarlos desde tu planilla de Excel).`),
+    resumen,
+    el('div', { class: 'tabla-scroll' }, el('table', { class: 'tabla-anual' }, el('thead', {}, cab), el('tbody', {}, filaIngresos, filas, filaGastos, filaResultado))));
+}
+
 function dibujar() {
   const anterior = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Mes anterior' }, '‹');
   const siguiente = el('button', { type: 'button', class: 'secundario chico', 'aria-label': 'Mes siguiente', disabled: mes >= hoyMes() }, '›');
@@ -396,6 +452,7 @@ function dibujar() {
     indicadores(),
     otras.length ? el('p', { class: 'sub' }, otras.map((o) => `En ${o.moneda}: ingresos ${plata(o.ingresos, o.moneda)}, gastos ${plata(o.gastos, o.moneda)}.`).join(' ')) : null,
     el('section', { class: 'seccion' }, graficoFinanzas(datos, (n) => plata(n))),
+    seccionAnual(),
     el('div', { class: 'grilla dos' },
       el('section', { class: 'seccion' }, el('h2', {}, 'En qué se va la plata'), categorias()),
       seccionFijos()),

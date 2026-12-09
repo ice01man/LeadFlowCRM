@@ -93,7 +93,7 @@ function memoria() {
   const m = Object.fromEntries(fs.readFileSync('/proc/meminfo', 'utf8').split('\n').map((l) => l.split(/:\s+/)).filter((x) => x[1]).map(([k, v]) => [k, parseInt(v, 10) * 1024]));
   return { total: m.MemTotal, disponible: m.MemAvailable, swapTotal: m.SwapTotal, swapUsado: (m.SwapTotal || 0) - (m.SwapFree || 0) };
 }
-function temperatura() {
+export function temperatura() {
   let max = null;
   try {
     for (const z of fs.readdirSync('/sys/class/thermal')) {

@@ -39,8 +39,10 @@ function aprendizaje(e) {
   barra.style.verticalAlign = 'middle';
   barra.style.marginRight = '8px';
   const detalle = e.pausado ? 'en pausa (decile a Leti "seguí estudiando")'
-    : e.estudiando ? `estudiando ${e.estudiando.archivo}` : e.porcentaje >= 100 ? 'estudió todo' : e.motivo ? `ahora no: ${e.motivo}` : '';
-  return el('span', {}, barra, `${e.porcentaje} % · ${e.terminados} de ${e.documentos} documentos${detalle ? ` · ${detalle}` : ''}`);
+    : e.estudiando ? `${e.estudiando.repaso ? 'repasando' : 'estudiando'} ${e.estudiando.archivo}` : e.porcentaje >= 100 && !(e.repaso && e.repaso.hechos < e.repaso.total) ? 'estudió todo' : e.motivo ? `ahora no: ${e.motivo}` : '';
+  const repaso = e.repaso && e.repaso.total && e.repaso.hechos < e.repaso.total
+    ? el('div', { class: 'suave chico-texto' }, `Repaso con ${e.repaso.modelo}: ${e.repaso.hechos} de ${e.repaso.total} documentos (rehace los apuntes viejos; empieza cuando termina lo nuevo).`) : null;
+  return el('span', {}, barra, `${e.porcentaje} % · ${e.terminados} de ${e.documentos} documentos${detalle ? ` · ${detalle}` : ''}`, repaso);
 }
 
 /** Si Leti puede usar tu Google Calendar y Google Tasks (la autorización está en la PC). */
