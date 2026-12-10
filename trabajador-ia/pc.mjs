@@ -123,11 +123,16 @@ async function servicios() {
   return estado;
 }
 async function procesos() {
-  const r = await correr('ps', ['-eo', 'comm,rss', '--sort=-rss', '--no-headers']);
+  // rss primero: el nombre del proceso puede tener espacios ("Isolated Web Co")
+  const r = await correr('ps', ['-eo', 'rss=,comm=', '--sort=-rss']);
   const suma = new Map();
   for (const l of r.salida.trim().split('\n')) {
-    const [nombre, rss] = l.trim().split(/\s+/);
-    if (nombre) suma.set(nombre, (suma.get(nombre) || 0) + Number(rss || 0) * 1024);
+    const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(l);
+    if (!m) continue;
+    // Las pestañas del navegador suman como el navegador; el motor del modelo se ve con su nombre
+    const nombre = /^(?:Isolated Web Co|Web Content|WebExtensions|Privileged Cont|RDD Process|Socket Process|Utility Process|firefox)/.test(m[2]) ? 'Firefox'
+      : /^(?:helium|chrome|chromium)/i.test(m[2]) ? 'Helium' : m[2] === 'llama-server' ? 'modelo de IA (llama-server)' : m[2];
+    suma.set(nombre, (suma.get(nombre) || 0) + Number(m[1]) * 1024);
   }
   return [...suma].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([nombre, bytes]) => ({ nombre, bytes }));
 }

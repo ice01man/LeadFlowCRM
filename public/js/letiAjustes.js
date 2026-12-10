@@ -42,6 +42,24 @@ export async function panelLeti(contenedor) {
   }));
   const pistaModelo = (m) => (/qwen/i.test(m) ? 'Qwen: entiende y escribe mejor, es más lento (2 a 3 veces).' : /llama/i.test(m) ? 'llama: rápido, pero se equivoca más.' : '');
 
+  // ---------- Horario de estudio ----------
+  const horas = Array.from({ length: 24 }, (_, h) => h);
+  const hz = estado.estudioHorario;
+  const desdeSel = el('select', { 'aria-label': 'Estudia desde' }, horas.map((h) => el('option', { value: String(h), selected: hz ? hz.desde === h : h === 0 }, `${String(h).padStart(2, '0')}:00`)));
+  const hastaSel = el('select', { 'aria-label': 'Estudia hasta' }, horas.map((h) => el('option', { value: String(h), selected: hz ? hz.hasta === h : h === 7 }, `${String(h).padStart(2, '0')}:00`)));
+  const todoElDia = el('input', { type: 'checkbox', id: 'leti-estudio-siempre', checked: !hz });
+  const guardarHorario = () => conBoton(todoElDia, async () => {
+    desdeSel.disabled = hastaSel.disabled = todoElDia.checked;
+    const elegido = todoElDia.checked ? null : { desde: Number(desdeSel.value), hasta: Number(hastaSel.value) };
+    await api('PUT', '/plataforma/leti', { estudioHorario: elegido });
+    aviso(elegido ? `Leti va a estudiar de ${desdeSel.selectedOptions[0].textContent} a ${hastaSel.selectedOptions[0].textContent}.` : 'Leti va a estudiar a toda hora, cuando la PC esté libre.');
+  });
+  desdeSel.disabled = hastaSel.disabled = todoElDia.checked;
+  for (const x of [desdeSel, hastaSel, todoElDia]) x.addEventListener('change', guardarHorario);
+  const horario = el('div', { class: 'leti-horario' },
+    el('span', { class: 'suave' }, 'Estudia de '), desdeSel, el('span', { class: 'suave' }, ' a '), hastaSel,
+    el('label', { class: 'suave chico-texto', for: 'leti-estudio-siempre' }, todoElDia, ' a toda hora'));
+
   // ---------- Voz (en este dispositivo) ----------
   let leerSolo = false;
   try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
@@ -70,6 +88,7 @@ export async function panelLeti(contenedor) {
     modelos.length ? el('label', { for: 'leti-modelo' }, 'Modelo con el que conversa') : null,
     modelos.length ? selectorModelo : null,
     modelos.length ? el('p', { class: 'suave chico-texto' }, [estado.modelo, ...modelos.filter((m) => m !== estado.modelo)].map(pistaModelo).filter(Boolean).join(' ')) : null,
+    el('label', {}, 'Horario de estudio de la biblioteca'), horario,
     el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta en este dispositivo') : null,

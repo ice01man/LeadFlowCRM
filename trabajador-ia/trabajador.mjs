@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.16.1';
+const VERSION = '1.16.3';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -129,8 +129,9 @@ let calentita = false; // el estudio está frenado por temperatura (hasta que ba
  */
 // Un solo modelo en memoria: si se cambia de modelo (selector de LeadFlow), el anterior se descarga
 let modeloEnMemoria = '';
+const nombreBase = (n) => String(n || '').replace(/:latest$/, ''); // "qwen3-8b" y "qwen3-8b:latest" son el mismo
 function cambiarDeModelo(nuevo) {
-  if (modeloEnMemoria && modeloEnMemoria !== nuevo) {
+  if (modeloEnMemoria && nombreBase(modeloEnMemoria) !== nombreBase(nuevo)) {
     const viejo = modeloEnMemoria;
     fetch(`${CONF.ollama}/api/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: viejo, keep_alive: 0 }), signal: AbortSignal.timeout(30e3) })
       .then(() => log(`Memoria: descargué ${viejo} (ahora se usa ${nuevo}).`)).catch(() => null);
@@ -195,9 +196,18 @@ let ultimoUsoIA = 0;             // última vez que se usó el modelo para el ch
 const iaEnCurso = new Set();
 
 /** ¿Por qué no estudia ahora? (vacío = puede) */
+// Horario de estudio (se elige en LeadFlow → Agente IA; llega con cada escucha). null = a toda hora.
+let horarioEstudio = null; // { desde: 0, hasta: 7 }
+function enHorarioDeEstudio(fecha = new Date()) {
+  if (!horarioEstudio) return true;
+  const h = Number(new Intl.DateTimeFormat('es-AR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(fecha));
+  const { desde, hasta } = horarioEstudio;
+  return desde <= hasta ? h >= desde && h < hasta : h >= desde || h < hasta;
+}
 function motivoParaNoEstudiar(ahora = Date.now()) {
   if (!ESTUDIO.activo) return 'desactivado en trabajador.env';
   if (estudio.pausado()) return 'en pausa';
+  if (!enHorarioDeEstudio(new Date(ahora))) return `fuera del horario de estudio (de ${horarioEstudio.desde} a ${horarioEstudio.hasta} h)`;
   if (iaEnCurso.size) return 'atendiendo el chat';
   if (ahora - ultimoUsoIA < ESTUDIO.esperaTrasChat) return 'esperando después de una charla';
   if (ahora < proximoEstudio) return 'descansando (límite de CPU)';
@@ -569,6 +579,15 @@ async function ciclo() {
 async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
+  if (r.config && 'estudioHorario' in r.config) {
+    const nuevo = r.config.estudioHorario;
+    const antes = JSON.stringify(horarioEstudio);
+    horarioEstudio = nuevo && Number.isInteger(nuevo.desde) && Number.isInteger(nuevo.hasta) && nuevo.desde !== nuevo.hasta ? { desde: nuevo.desde, hasta: nuevo.hasta } : null;
+    if (JSON.stringify(horarioEstudio) !== antes) {
+      log(`Estudio: horario ${horarioEstudio ? `de ${horarioEstudio.desde} a ${horarioEstudio.hasta} h` : 'a toda hora'}.`);
+      if (!enHorarioDeEstudio() && estudiando) estudiando.abort();
+    }
+  }
   for (const t of r.trabajos) {
     if (!ollama && !['pc_accion', 'pc_sistema', 'leti_documento', 'google'].includes(t.tipo)) { await leadflow(`/trabajos/${t.id}`, { error: 'Ollama no está disponible en la PC.' }).catch(() => null); continue; }
     log({ pc_accion: `Acción para la PC: ${t.entrada?.accion}.`, leti_intencion: 'Interpretando un pedido para Leti.', leti_documento: `Documento para la biblioteca: ${t.entrada?.nombre}.`, google: `Google Calendar: ${t.entrada?.accion} ${t.entrada?.tipo}.`, pc_sistema: `Mantenimiento: ${t.entrada?.accion}.` }[t.tipo] || 'Mensaje para Leti.');

@@ -96,7 +96,7 @@ function dibujarLista() {
     : el('p', { class: 'suave chico-texto' }, 'Todavía no hay conversaciones.'));
 }
 
-function burbuja(m) {
+function burbuja(m, previo = null) {
   if (m.rol === 'usuario') return el('div', { class: 'leti-msg propio' }, el('div', { class: 'leti-texto' }, m.texto));
   if (m.estado === 'pendiente') {
     const detener = el('button', { type: 'button', class: 'enlace leti-detener' }, 'Detener');
@@ -164,7 +164,9 @@ function burbuja(m) {
           : el('span', { class: 'acciones' }, boton('Al plan', 'plan', 'chico'), boton('A mi agenda', 'agenda', 'secundario chico'), boton('Descartar', 'descartar', 'enlace leti-borrar')));
     }));
   }
-  return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', m.segundos ? el('span', { class: 'suave' }, ` · ${m.segundos} s`) : null, escuchar),
+  // Cuánto tardó: lo informa la PC; si respondió el sistema (agenda, PC, finanzas), se calcula desde tu mensaje
+  const tardo = m.segundos || (previo?.rol === 'usuario' && previo.createdAt && m.updatedAt ? Math.max(0, Math.round((new Date(m.updatedAt) - new Date(previo.createdAt)) / 1000)) : null);
+  return el('div', { class: 'leti-msg leti' }, el('div', { class: 'leti-quien' }, 'Leti', tardo != null ? el('span', { class: 'suave' }, ` · ${tardo < 1 ? 'al instante' : `${tardo} s`}`) : null, escuchar),
     el('div', { class: 'leti-texto' }, textoRico(m.texto)), propuestas, fuentes, aprobar);
 }
 
@@ -177,7 +179,7 @@ function bienvenida() {
 
 function dibujarHilo() {
   const msgs = actual?.mensajes || [];
-  poner(vaciar(hilo), msgs.length ? msgs.map(burbuja) : bienvenida());
+  poner(vaciar(hilo), msgs.length ? msgs.map((m, i) => burbuja(m, msgs[i - 1])) : bienvenida());
   hilo.scrollTop = hilo.scrollHeight;
   // Lo que hace la PC (actualizar, medir…) corre aparte: se puede seguir charlando mientras tanto.
   const esperando = msgs.some((m) => m.estado === 'pendiente' && m.accion !== 'pc');

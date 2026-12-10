@@ -350,6 +350,7 @@ export async function estado(usuario) {
     modelo: n?.info?.modelo || '',
     modelos: n?.info?.modelos || [],
     modeloChat: n?.leti?.modeloChat || '',
+    estudioHorario: n?.leti?.estudioHorario || null,
     instrucciones: n?.leti?.instrucciones || '',
     biblioteca: n?.info?.biblioteca || null,
     estudio: n?.info?.estudio || null,
@@ -679,8 +680,18 @@ export async function configurar(body = {}) {
     if (m && !(n.info?.modelos || []).includes(m)) throw badRequest('Ese modelo no está instalado en la PC.');
     cambios.modeloChat = m;
   }
+  // Horario de estudio: { desde, hasta } en horas (0-23); null = a toda hora
+  if (body.estudioHorario !== undefined) {
+    const h = body.estudioHorario;
+    if (h === null || h === '') cambios.estudioHorario = null;
+    else {
+      const desde = Number(h?.desde); const hasta = Number(h?.hasta);
+      if (![desde, hasta].every((x) => Number.isInteger(x) && x >= 0 && x <= 23) || desde === hasta) throw badRequest('Elegí un horario de estudio válido (de 0 a 23 h, distinto inicio y fin).');
+      cambios.estudioHorario = { desde, hasta };
+    }
+  }
   await db.plataforma.nodosIA.update(n._id, { leti: { ...(n.leti || {}), ...cambios } });
-  return { instrucciones: cambios.instrucciones ?? n.leti?.instrucciones ?? '', modeloChat: cambios.modeloChat ?? n.leti?.modeloChat ?? '' };
+  return { instrucciones: cambios.instrucciones ?? n.leti?.instrucciones ?? '', modeloChat: cambios.modeloChat ?? n.leti?.modeloChat ?? '', estudioHorario: cambios.estudioHorario !== undefined ? cambios.estudioHorario : n.leti?.estudioHorario || null };
 }
 
 

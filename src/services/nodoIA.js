@@ -294,13 +294,16 @@ export async function avance(id, { texto, parcial } = {}, ahora = new Date()) {
  * La PC queda escuchando a Leti: la consulta se mantiene abierta hasta 25 segundos y vuelve apenas
  * hay un mensaje. Es también un latido (Leti funciona a toda hora, sin el horario de los agentes).
  */
+/** Ajustes que la PC aplica sola (se eligen en LeadFlow → Agente IA). */
+const configPC = (n) => ({ estudioHorario: n?.leti?.estudioHorario || null });
+
 export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}) {
   const ahora = () => new Date();
   await db.plataforma.nodosIA.update(nodo._id, { ultimoLatido: ahora(), ultimaEscucha: ahora(), ...(info && typeof info === 'object' ? { info: limpiarInfo(info) } : {}) });
   if (info && typeof info === 'object' && alInfoFn) await alInfoFn(nodo, limpiarInfo(info)).catch(() => null);
   const filtro = { tipo: { $in: TIPOS_ESCUCHA } };
   let trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
-  if (trabajos.length || esperaMs <= 0) return { trabajos };
+  if (trabajos.length || esperaMs <= 0) return { trabajos, config: configPC(nodo) };
   await new Promise((listo) => {
     const fin = () => { clearTimeout(reloj); avisos.off('trabajo', alAviso); listo(); };
     const alAviso = (tipo) => { if (TIPOS_ESCUCHA.includes(tipo)) fin(); };
@@ -309,7 +312,7 @@ export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}
   });
   trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
   await db.plataforma.nodosIA.update(nodo._id, { ultimaEscucha: ahora() });
-  return { trabajos };
+  return { trabajos, config: configPC(nodo) };
 }
 
 const RESOLVEDORES = new Map(); // tipo → función(trabajo, texto) que aplica el resultado
