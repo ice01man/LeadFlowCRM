@@ -336,7 +336,9 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
   const contexto = partes.join('\n\n');
   // En automático, los saludos y mensajes cortos sin pregunta no buscan en los apuntes.
   const charla = /^(?:hola|buen[oa]s?|gracias|chau|dale|ok|genial|perfecto|jaja)/.test(normal) && normal.split(/\s+/).length < 8;
-  const enAuto = (!biblioteca || biblioteca === 'auto') && (charla || normal.split(/\s+/).length < 3);
+  // Preguntas sobre la PC no buscan en la biblioteca ("memoria" no es la de un libro de finanzas)
+  const sobrePC = /\b(?:la\s+pc|la\s+compu|ram|procesador|cpu|ollama|ubuntu|swap|el\s+disco|temperatura)\b/.test(normal);
+  const enAuto = (!biblioteca || biblioteca === 'auto') && (charla || sobrePC || normal.split(/\s+/).length < 3);
   return pedirRespuesta(usuario, c, mensajes, { biblioteca: enAuto ? 'no' : biblioteca, contexto });
 }
 

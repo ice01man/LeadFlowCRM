@@ -78,6 +78,7 @@ function cuentaMedidas(t) {
 export function esEstadoPC(t) {
   const pre = String.raw`(?:(?:cual\s+es|es|como\s+esta|decime|dame|pasame|mostrame|quiero\s+(?:ver|saber)|revisa(?:me)?|chequea(?:me)?|fijate|consulta(?:me)?)\s+)?`;
   return new RegExp(String.raw`^${pre}(?:el\s+|un\s+)?(?:estado|resumen|informe|reporte|diagnostico)\s+(?:general\s+)?(?:de|del)\s+(?:sistema\s+de\s+)?${PC}(?:\s+(?:ahora|hoy))?$`).test(t)
+    || /^(?:que|quien|cual)\s+(?:(?:es\s+lo\s+que|proceso)\s+)?(?:me\s+)?(?:esta\s+)?(?:consumiendo|consume|usando|usa|ocupando|ocupa|comiendo|come|chupando|chupa)\s+(?:tanta\s+|tanto\s+|toda\s+la\s+|todo\s+el\s+|mucha\s+|mucho\s+|la\s+|el\s+|mas\s+)?(?:memoria|ram|cpu|procesador|disco|swap)(?:\s+de\s+la\s+(?:pc|compu))?$|^por\s*que\s+(?:esta|anda|va)\s+(?:tan\s+)?lent[ao]\s+la\s+(?:pc|compu|maquina)$/.test(t)
     || cuentaMedidas(t) >= 2
     || /^(?:(?:cuanta|cuanto|que)\s+(?:ram|memoria|cpu|procesador|disco)\s+(?:esta\s+usando|usa|tiene|consume|hay\s+libre|queda|libre)(?:\s+(?:la\s+)?(?:pc|compu))?|(?:el\s+)?(?:uso|consumo)\s+de\s+(?:la\s+)?(?:cpu|ram|memoria|procesador)(?:\s+y\s+(?:la\s+)?(?:cpu|ram|memoria|procesador|disco))?(?:\s+de\s+la\s+(?:pc|compu))?|como\s+(?:esta|anda)\s+(?:la\s+)?(?:ram|memoria|cpu))$/.test(t);
 }

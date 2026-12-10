@@ -187,6 +187,14 @@ export function crearEstudio({ archivoDb, pensar, log = () => {}, estadoArchivo,
     return true;
   }
 
+  /** ¿Ya terminó de estudiar ese documento? (entonces responde con sus apuntes, sin volver al PDF) */
+  function estudiado(archivo) {
+    try {
+      if (!hayBiblioteca()) return false;
+      return !!abrir().prepare('SELECT 1 FROM estudio e JOIN documentos d ON d.id = e.doc_id WHERE d.archivo = ? AND e.terminado IS NOT NULL LIMIT 1').get(archivo);
+    } catch { return false; }
+  }
+
   /** Apuntes que sirven para una pregunta (y, si hay un documento adjunto, su resumen). */
   function buscarApuntes(pregunta, { archivo = null, maximo = 3 } = {}) {
     try {
@@ -241,5 +249,5 @@ export function crearEstudio({ archivoDb, pensar, log = () => {}, estadoArchivo,
     return pausado;
   }
 
-  return { paso, buscarApuntes, resumen, pausar, motivo: (m) => { ultimoMotivo = m; }, pausado: () => pausado };
+  return { paso, buscarApuntes, estudiado, resumen, pausar, motivo: (m) => { ultimoMotivo = m; }, pausado: () => pausado };
 }

@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.16.0';
+const VERSION = '1.16.1';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -299,37 +299,37 @@ async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, form
   let fuentes = [];
   let historial = Array.isArray(mensajes) ? [...mensajes] : [];
   if (!formato && (modoBiblio !== 'no' || documento) && pregunta) {
-    let encontrados = [];
-    try {
-      if (documento) {
-        // Hay un documento adjunto en esta charla: primero se busca ahí; si la pregunta no comparte palabras ("resumilo"), va el principio.
-        encontrados = biblioteca.buscar(pregunta, null, { archivo: documento, minimo: 1 });
-        if (encontrados.length < 2) encontrados = [...encontrados, ...biblioteca.inicioDe(documento, 4 - encontrados.length)];
-      }
-      if (!encontrados.length && modoBiblio !== 'no') encontrados = modoBiblio === 'auto' ? biblioteca.buscar(pregunta, null, { proporcion: 0.6 }) : biblioteca.buscar(pregunta, modoBiblio);
-    } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
-    // Sus apuntes de estudio (resúmenes y conceptos que escribió al leer la biblioteca)
-    // Con tope: cada apunte se corta y el total no pasa de ~1.500 caracteres (más texto = respuesta más lenta en la PC)
+    // 1) Lo que ya estudió: sus apuntes (resúmenes y conceptos que escribió al leer). Es lo primero y, casi siempre, lo único.
     let restante = 1000;
     const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 })
       .map((a) => ({ ...a, texto: a.texto.length > 450 ? `${a.texto.slice(0, 450).replace(/\s+\S*$/, '')}…` : a.texto }))
       .filter((a) => { if (restante <= 0) return false; restante -= a.texto.length; return true; });
     if (apuntes.length) {
-      instrucciones += `\n\nTus apuntes de estudio (los escribiste vos al leer estos documentos; usalos para entender el tema y citá el documento así: [archivo]):\n${
-        apuntes.map((a) => `- ${a.archivo} (${a.materia}): ${a.texto}`).join('\n')}`;
-      for (const a of apuntes) if (!fuentes.some((f) => f.archivo === a.archivo)) fuentes.push({ archivo: a.archivo, materia: a.materia, pagina: a.pagina });
+      instrucciones += `\n\nLo que aprendiste estudiando su biblioteca (tus apuntes; usalos con tus palabras, sin citar archivos ni páginas):\n${
+        apuntes.map((a) => `- ${a.texto}`).join('\n')}`;
     }
-    // Menos texto para leer = respuesta más rápida en la PC: hasta 4 fragmentos, cada uno recortado
-    encontrados = encontrados.slice(0, modoBiblio === 'auto' && !documento ? 2 : 4).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
+    // 2) El PDF solo cuando hace falta: un documento adjunto en esta charla, una materia elegida a propósito,
+    //    o un tema que está en un documento que todavía no estudió. Ahí sí se citan las páginas.
+    let encontrados = [];
+    try {
+      if (documento) {
+        encontrados = biblioteca.buscar(pregunta, null, { archivo: documento, minimo: 1 });
+        if (encontrados.length < 2) encontrados = [...encontrados, ...biblioteca.inicioDe(documento, 3 - encontrados.length)];
+      } else if (modoBiblio !== 'auto' && modoBiblio !== 'no') {
+        encontrados = biblioteca.buscar(pregunta, modoBiblio);
+      } else if (!apuntes.length) {
+        encontrados = biblioteca.buscar(pregunta, null, { proporcion: 0.6 }).filter((f) => !estudio.estudiado(f.archivo));
+      }
+    } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
+    encontrados = encontrados.slice(0, documento ? 3 : 2).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
     if (encontrados.length) {
-      instrucciones += `\n\nFragmentos de la biblioteca de estudio (usalos si sirven para responder; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan para responder, decilo):\n${
+      instrucciones += `\n\nFragmentos de documentos (usalos si sirven; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
-      fuentes = [...encontrados.map((f) => ({ archivo: f.archivo, materia: f.materia, pagina: f.pagina })), ...fuentes.filter((f) => !encontrados.some((e) => e.archivo === f.archivo))];
-      // Lugar para los fragmentos: se acorta el historial si hace falta.
+      fuentes = encontrados.map((f) => ({ archivo: f.archivo, materia: f.materia, pagina: f.pagina }));
       let total = historial.reduce((n, m) => n + String(m.content || '').length, 0);
       while (historial.length > 1 && total > 6000) total -= String(historial.shift().content || '').length;
       while (historial.length && historial[0].role !== 'user') historial.shift();
-    } else if (modoBiblio !== 'auto') {
+    } else if (modoBiblio !== 'auto' && modoBiblio !== 'no' && !apuntes.length) {
       instrucciones += `\n\nNo encontraste nada sobre esto en la biblioteca de ${modoBiblio}: decilo al principio y respondé con lo que sabés en general.`;
     }
   }
