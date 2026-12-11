@@ -54,15 +54,20 @@ export function extraerPlan(texto, inicio = new Date()) {
     return null;
   };
   const faseDe = (nombre) => fases.find((f) => f.nombre === nombre) || (fases.push({ nombre, tareas: [] }), fases.at(-1));
-  const agregar = (fase, titulo, fecha) => {
+  const agregar = (fase, titulo, fecha, periodo = false) => {
     const t = titulo.replace(/\s{2,}/g, ' ').replace(/[.;:]$/, '').trim().slice(0, 200);
     const clave = sinAcentos(t);
     if (t.length < 4 || /^\$?\s?[\d.,]+(?:\s*(?:pesos|ars|usd))?$/i.test(t) || vistas.has(clave) || fase.tareas.length >= 50) return;
     vistas.add(clave);
-    fase.tareas.push({ titulo: t.charAt(0).toUpperCase() + t.slice(1), fecha });
+    fase.tareas.push({ titulo: t.charAt(0).toUpperCase() + t.slice(1), fecha, ...(periodo ? { periodo } : {}) });
   };
-  for (const l of lineas) {
-    const linea = l.trim();
+  let seccion = '';
+  for (let i = 0; i < lineas.length; i++) {
+    const linea = lineas[i].trim();
+    if (/\.{5,}/.test(linea)) continue; // renglones del índice ("3.1 Trimestre 1 ........ 3")
+    // Un documento con secciones numeradas ("3.1 Trimestre 1 (Mes 1-3): …", "6.4 Cronograma web"): cada una es una fase
+    const sec = /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})*\s+(\S.{3,99})$/.exec(linea);
+    if (sec) { seccion = sec[1].trim(); actual = null; continue; }
     const m = ITEM.exec(linea);
     if (m) {
       const unidad = sinAcentos(m[1]);
@@ -72,11 +77,20 @@ export function extraerPlan(texto, inicio = new Date()) {
         continue;
       }
       if (hasta < desde || hasta > 60) continue;
-      const nombre = /^semana/.test(unidad) ? 'Primeras semanas' : desde === hasta ? `Mes ${desde}` : `Meses ${desde} a ${hasta}`;
+      const nombre = seccion || (/^semana/.test(unidad) ? 'Primeras semanas' : desde === hasta ? `Mes ${desde}` : `Meses ${desde} a ${hasta}`);
       const etiqueta = /^semana/.test(unidad) ? `Semana ${desde}${hasta !== desde ? `-${hasta}` : ''}: ` : '';
       // Un título suelto ("Diagnóstico:") solo se queda con las semanas que vienen como viñetas debajo
       const enActual = actual && !/^(?:Primeras semanas|Mes)/.test(actual.nombre) && (!actual.titulado || /^[-•▪●◦*]/.test(linea));
-      agregar(enActual ? actual : faseDe(nombre), `${etiqueta}${m[4]}`, fin(unidad, hasta));
+      // "Setup tecnológico: Implementación del CRM. Migración de…" → hasta el primer punto
+      // (en un PDF el renglón se corta: se suman hasta 2 renglones de continuación)
+      let frase = m[4];
+      for (let k = 1; k <= 2 && !/\.(?:\s|$)/.test(frase) && lineas[i + k]; k++) {
+        const sig = lineas[i + k].trim();
+        if (/^[-•▪●◦*○✓✔]|^\d/.test(sig) || ITEM.test(sig) || /:$/.test(sig)) break;
+        frase += ` ${sig}`;
+      }
+      const que = frase.split(/\.(?:\s|$)/)[0].slice(0, 160);
+      agregar(enActual ? actual : faseDe(nombre), `${etiqueta}${que.length >= 8 ? que : frase}`, fin(unidad, hasta), true);
       continue;
     }
     const v = VINETA.exec(linea);
@@ -85,8 +99,16 @@ export function extraerPlan(texto, inicio = new Date()) {
     const titulo = /^([A-ZÁÉÍÓÚÑ¿][^:]{2,70}):$/.exec(linea);
     if (titulo && !/^(?:tareas|objetivos?|resumen|notas?|importante)$/i.test(sinAcentos(titulo[1]).trim())) { actual = faseDe(titulo[1].trim()); actual.titulado = true; }
   }
+  // Si el documento tiene cronograma (semanas, meses), las viñetas sueltas son texto del documento, no tareas:
+  // quedan solo las del cronograma y las de fases con nombre ("Fase 2: …").
+  if (fases.reduce((a, f) => a + f.tareas.filter((t) => t.periodo).length, 0) >= 3) {
+    for (const f of fases) if (!/^(?:Fase|Etapa|Paso) \d/.test(f.nombre)) f.tareas = f.tareas.filter((t) => t.periodo);
+  }
+  for (const f of fases) for (const t of f.tareas) delete t.periodo;
   // Fechas: las tareas sin fecha toman la de la fase siguiente con fecha o se reparten cada dos semanas
-  const conTareas = fases.filter((f) => f.tareas.length).slice(0, 12);
+  // En orden de calendario: la fase cuya primera tarea vence antes va primero (las sin fecha, al final)
+  const primera = (f) => Math.min(...f.tareas.map((t) => (t.fecha ? new Date(t.fecha).getTime() : Infinity)));
+  const conTareas = fases.filter((f) => f.tareas.length).map((f, i) => ({ f, i })).sort((a, b) => (primera(a.f) - primera(b.f)) || (a.i - b.i)).map((x) => x.f).slice(0, 12);
   let ultima = base;
   for (const f of conTareas) {
     for (const t of f.tareas) {

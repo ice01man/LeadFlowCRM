@@ -348,9 +348,12 @@ export async function resultado(id, { texto, error, fuentes } = {}, ahora = new 
   // El texto de un resumen de tarjeta es largo y personal: se procesa y no se guarda (ni el PDF que vino de entrada).
   const privado = t.tipo === TIPO_TARJETA;
   const conArchivo = privado || t.tipo === TIPO_CATALOGO || t.tipo === TIPO_DOCUMENTO; // el archivo no queda guardado en LeadFlow
-  const limpio = String(texto ?? '').trim().slice(0, privado ? 200000 : t.tipo === TIPO_SISTEMA ? 20000 : 8000);
+  // El texto completo de un documento (para armar un plan) también es largo: antes se cortaba en 8000 caracteres
+  // y el JSON quedaba roto, así que el plan "no tenía cronograma". Se procesa entero y no se guarda.
+  const textoDoc = t.tipo === TIPO_DOCUMENTO && t.entrada?.accion === 'texto';
+  const limpio = String(texto ?? '').trim().slice(0, privado || textoDoc ? 200000 : t.tipo === TIPO_SISTEMA ? 20000 : 8000);
   if (!limpio) throw badRequest('El resultado está vacío.');
-  await db.plataforma.trabajosIA.update(id, { estado: 'hecho', resultado: privado ? '(procesado, no se guarda)' : limpio, terminadoEn: ahora, ...(conArchivo ? { entrada: {} } : {}) });
+  await db.plataforma.trabajosIA.update(id, { estado: 'hecho', resultado: privado ? '(procesado, no se guarda)' : textoDoc ? '(texto del documento, no se guarda)' : limpio, terminadoEn: ahora, ...(conArchivo ? { entrada: {} } : {}) });
   const fn = RESOLVEDORES.get(t.tipo);
   if (fn) await fn(t, limpio, { fuentes: limpiarFuentes(fuentes) });
   return { ok: true };
