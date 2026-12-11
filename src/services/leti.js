@@ -60,7 +60,7 @@ export function saludoRapido(texto, nombre = '', ahora = new Date()) {
 /** "¿Qué versión de IA tenés?", "¿qué modelo usás?", "¿con qué IA funcionás?" */
 export function preguntaModelo(texto) {
   const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[¿?¡!.]+/g, '').replace(/^(?:(?:lett?[iy]|hola|che)[\s,]+)+/, '').trim();
-  return t.length < 90 && /\b(?:que|cual)\s+(?:es\s+(?:tu|la)\s+)?(?:version|modelo)\s+(?:de\s+)?(?:ia|inteligencia\s+artificial|llm|tenes|usas|sos|estas\s+usando|corres)|\bque\s+(?:ia|modelo|llm)\s+(?:sos|usas|tenes|estas\s+usando)|\bcon\s+que\s+(?:ia|modelo)\s+(?:funcionas|andas|corres|trabajas|respondes)|\btu\s+version\b|\bque\s+modelo\s+de\s+(?:ia|lenguaje)\b/.test(t);
+  return t.length < 90 && /\b(?:que|cual)\s+(?:es\s+(?:tu|la)\s+)?(?:version|modelo)\s+(?:de\s+)?(?:ia|inteligencia\s+artificial|llm|tenes|usas|sos|estas\s+usando|corres)|\bque\s+(?:ia|modelo|llm)\s+(?:sos|usas|tenes|estas\s+usando)|\bcon\s+que\s+(?:ia|modelo)\s+(?:funcionas|andas|corres|trabajas|respondes)|\btu\s+version\b|\b(?:que|cual)\s+(?:es\s+la\s+)?version\s+(?:de\s+)?(?:leti|leadflow|lead\s*flow|loadflow|del\s+(?:crm|sistema|trabajador)|sos|estamos|tenemos|esta\s+instalada|hay\s+instalada)\b|\bversion(?:es)?\s+(?:de\s+)?(?:leti|leadflow|loadflow)\b|\bque\s+modelo\s+de\s+(?:ia|lenguaje)\b/.test(t);
 }
 
 /** Respuesta con los datos reales de la PC y de LeadFlow. */
@@ -69,7 +69,7 @@ export function textoModelo(n) {
   const base = n?.info?.modelo || '';
   return [`Soy Leti. Converso con **${charla || 'el modelo de la PC'}**: ${describirModelo(charla)}, que corre en tu PC con Ollama, sin internet.`,
     base && base !== charla ? `Para entender pedidos y estudiar uso **${base}** (${describirModelo(base)}).` : 'Con ese mismo modelo entiendo los pedidos y estudio la biblioteca.',
-    `Versiones: trabajador de la PC ${n?.info?.version || 'sin datos'} · LeadFlow ${VERSION_APP}.`,
+    `Versiones: **Leti ${n?.info?.version || 'sin datos'}** (el trabajador de la PC) · **LeadFlow ${VERSION_APP}**.`,
     (n?.info?.modelos || []).length > 1 ? `Modelos instalados: ${n.info.modelos.join(', ')}. Lo cambiás en Plataforma → Agente IA → "Modelo con el que conversa".` : ''].filter(Boolean).join('\n');
 }
 
@@ -349,6 +349,7 @@ export async function estado(usuario) {
   return {
     leti: nodo.estadoLeti(n),
     modelo: n?.info?.modelo || '',
+    versiones: { leadflow: VERSION_APP, trabajador: n?.info?.version || '' },
     modelos: n?.info?.modelos || [],
     modeloChat: n?.leti?.modeloChat || '',
     estudioHorario: n?.leti?.estudioHorario || null,
