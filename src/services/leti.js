@@ -112,6 +112,7 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
   const desde = trabajo.ref?.desde || trabajo.createdAt;
   const segundos = desde ? Math.round((Date.now() - new Date(desde)) / 1000) : null;
   const d = trabajo.ref?.diagnostico;
+  if (trabajo.ref?.planGenerado) return letiPlan.generadoListo(trabajo, respuesta);
   if (d) {
     // Diagnóstico: los números (del sistema) + el análisis (de la PC) + las acciones como botones
     const items = diagnostico.acciones(respuesta);
@@ -125,7 +126,7 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No tengo esos datos a mano. Decime "estado de la PC" y la reviso de verdad.' });
   } else if (fingeCarga(respuesta)) {
     // El modelo dice que cargó un plan o tareas en el CRM: eso lo hace el código, y en esta respuesta no se hizo nada
-    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Desde Plataforma → el cliente → Plan de consultoría podés cargar fases y tareas.' });
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Para el plan de un cliente, decime "armá el plan de <cliente>": lo armo, te lo muestro y con tu OK lo cargo en el Plan y en las Tareas del cliente.' });
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
@@ -562,7 +563,7 @@ export function inventaPC(texto) {
 /** "cargo el plan de trabajo en el cliente…", "ya tengo cargado…", "creé las tareas en el CRM": acciones sobre el CRM que el modelo no puede hacer. */
 export function fingeCarga(texto) {
   const t = String(texto || '').slice(0, 400).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return /\b(?:cargo|cargue|ya\s+(?:lo\s+|la\s+|los\s+|las\s+)?cargue|tengo\s+cargad[oa]s?|quedo\s+cargad[oa]|guarde|cree|registre|subi|agregue)\b[^.\n]{0,80}\b(?:plan|tareas?|cliente|crm|cronograma)\b/.test(t)
+  return /\b(?:cargo|cargue|voy\s+a\s+cargar|te\s+lo\s+cargo|lo\s+cargo|ya\s+(?:lo\s+|la\s+|los\s+|las\s+)?cargue|tengo\s+cargad[oa]s?|quedo\s+cargad[oa]|guarde|cree|registre|subi|agregue)\b[^.\n]{0,80}\b(?:plan|tareas?|cliente|crm|cronograma)\b/.test(t)
     || /\bahora\s+tengo\s+acceso\s+completo\b/.test(t);
 }
 

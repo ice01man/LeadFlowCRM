@@ -21,7 +21,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.16.3';
+const VERSION = '1.16.4';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -151,11 +151,14 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
     const r = await fetch(`${CONF.ollama}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...cuerpo, model: modeloValido(cuerpo.model), stream: true, keep_alive: -1 }),
+      // think: false → sin "pensar en voz alta" (Qwen3 lo hace por defecto: gasta minutos y a veces deja la respuesta vacía)
+      body: JSON.stringify({ ...cuerpo, model: modeloValido(cuerpo.model), stream: true, keep_alive: -1, think: false }),
       signal: control.signal,
     });
     if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
     let texto = '';
+    let pensado = 0;
+    let motivoFin = '';
     let resto = '';
     const decod = new TextDecoder();
     for await (const pedazo of r.body) {
@@ -167,12 +170,15 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
         const j = JSON.parse(l);
         if (j.error) throw new Error(`Ollama: ${j.error}`);
         texto += j.message?.content || '';
+        pensado += (j.message?.thinking || '').length;
+        if (j.done) motivoFin = j.done_reason || '';
       }
       if (alEscribir && texto) alEscribir(texto);
       clearTimeout(espera);
       espera = setTimeout(() => cortar('El modelo dejó de responder a mitad de camino.'), entreTokens);
     }
-    if (resto.trim()) { const j = JSON.parse(resto); texto += j.message?.content || ''; }
+    if (resto.trim()) { const j = JSON.parse(resto); texto += j.message?.content || ''; pensado += (j.message?.thinking || '').length; if (j.done) motivoFin = j.done_reason || ''; }
+    if (!texto.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim()) log(`Ollama devolvió una respuesta vacía (fin: ${motivoFin || 'sin dato'}${pensado ? `, pensó ${pensado} caracteres` : ''}).`);
     return texto;
   } catch (e) {
     if (control.signal.aborted && control.signal.reason instanceof Error) throw control.signal.reason;
@@ -527,6 +533,7 @@ async function resolver(t) {
         leadflow(`/trabajos/${t.id}/avance`, { parcial: parcial.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').slice(0, 8000) }).catch(() => null);
       } : null;
       ({ texto, fuentes } = await responderLeti(t.entrada || {}, { alEscribir }));
+      if (!texto && t.tipo === 'leti_chat') { log('Respuesta vacía: reintento una vez.'); ({ texto, fuentes } = await responderLeti(t.entrada || {}, { alEscribir })); }
     }
     else if (t.tipo === 'leti_documento' && t.entrada?.accion === 'texto') texto = await textoDeDocumento(t.entrada.archivo);
     else if (t.tipo === 'leti_documento') texto = await guardarDocumento(t.entrada || {});
