@@ -18,7 +18,13 @@ export function interpretar(textoOriginal = '') {
   const t = sinAcentos(textoOriginal).replace(/[¿?¡!.]+$/g, '').trim();
   if (t.length > 300) return null;
   const x = /\b(?:carga|cargame|cargar|cargalo|cargala|subi|subime|pasa|pasame|arma|armame|armar|crea|creame|importa|importame|pone|poneme|mete|hace|haceme|genera|generame|prepara|preparame|propone|proponeme|deja|dejame)\s+(?:(?:el|un|este|ese|tu)\s+)?plan(?:\s+de\s+(?:trabajo|accion|consultoria))?\b(.*)$/.exec(t);
-  if (!x) return null;
+  if (!x) {
+    // Dicho de otra forma: "podrías pasar las tareas del plan a Dieguito?", "quiero que cargues el plan de trabajo de X"
+    if (/\bplan\s+de\s+(?:pagos?|ahorro|deudas?|cuotas|gastos|estudio|entrenamiento|comidas?|viaje|vacaciones|lectura)\b/.test(t)) return null;
+    const verbo = /\b(?:carg|sub|pas|arm|cre|import|gener|prepar|met|pon|agreg|guard)\w*\b/.test(t);
+    const delPlan = /\btareas\s+del\s+plan\b|\bplan\s+de\s+(?:trabajo|accion|consultoria)\b|\bel\s+plan\b/.test(t);
+    return verbo && delPlan && !/^(?:como|que|cual|donde|cuando|por\s*que)\b/.test(t.replace(/^[¿¡\s]+/, '').replace(/^(?:lett?[iy]|hola|che)[\s,]+/, '')) ? { cliente: t } : null;
+  }
   // "armame un plan de pagos / de ahorro / de estudio" no es un plan de trabajo de un cliente
   if (/^\s*de\s+(?:pagos?|ahorro|deudas?|cuotas|gastos|estudio|entrenamiento|comidas?|viaje|vacaciones|lectura)\b/.test(x[1])) return null;
   const cliente = /^.*?\b(?:en|al|para)\s+(?:el\s+|la\s+)?(?:cliente\s+|crm\s+de\s+)?([a-z0-9][^,.;]*)$/.exec(x[1])?.[1]?.replace(/\s+(?:con|segun|del|desde)\s+.*$/, '').trim() || '';
@@ -140,7 +146,7 @@ async function documentoDelCliente(usuario, org) {
 /** Pide a la PC el texto del documento adjunto en la charla. */
 export async function iniciar(usuario, c, { cliente = '', armar = false } = {}) {
   const recientes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: -1 }, limit: 10 });
-  const org = await clienteDeLaCharla(cliente, cliente ? [] : recientes);
+  const org = await clienteDeLaCharla(cliente, recientes);
   if (!org) {
     const nombres = (await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 }, limit: 30 })).filter((o) => o.activa !== false).map((o) => o.nombre);
     return { texto: `¿En qué cliente lo cargo? No encontré${cliente ? ` "${cliente}"` : ' el nombre'}. Tus clientes: ${nombres.join(', ')}. Decime, por ejemplo: "cargá el plan en ${nombres[0] || 'Empresa'}".` };

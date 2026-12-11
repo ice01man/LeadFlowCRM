@@ -125,8 +125,13 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     if (r) await db.plataforma.letiMensajes.update(id, { texto: r.texto, estado: r.estado, pcTareaId: r.pcTareaId || '', accion: r.accion || 'pc', segundos });
     else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No tengo esos datos a mano. Decime "estado de la PC" y la reviso de verdad.' });
   } else if (fingeCarga(respuesta)) {
-    // El modelo dice que cargó un plan o tareas en el CRM: eso lo hace el código, y en esta respuesta no se hizo nada
-    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Para el plan de un cliente, decime "armá el plan de <cliente>": lo armo, te lo muestro y con tu OK lo cargo en el Plan y en las Tareas del cliente.' });
+    // El modelo dice que cargó un plan o tareas en el CRM: eso lo hace el código, y en esta respuesta no se hizo nada.
+    // Si se habla de un plan, se hace de verdad (te lo muestra y espera tu OK); si no, se avisa.
+    const c = await db.plataforma.letiConversaciones.get(m.conversacionId);
+    const r = c && /\bplan\b/i.test(respuesta) ? await letiPlan.iniciar({ id: c.usuarioId }, c, {}).catch(() => null) : null;
+    if (r?.texto) await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: r.texto, accion: 'plan' });
+    else if (r?.pendiente) { await db.plataforma.letiMensajes.remove(id); return; } // el plan dejó su propio mensaje
+    else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Para el plan de un cliente, decime "armá el plan de <cliente>": lo armo, te lo muestro y con tu OK lo cargo en el Plan y en las Tareas del cliente.' });
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
