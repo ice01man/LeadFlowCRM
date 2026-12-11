@@ -17,7 +17,7 @@ import * as diagnostico from './letiDiagnostico.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
-const MAX_CARACTERES_CONTEXTO = 12000;
+const MAX_CARACTERES_CONTEXTO = 5000; // la PC lee ~10 tokens por segundo: cada 1000 caracteres de más son ~30 s de espera
 const MAX_TOKENS_RESPUESTA = 1400; // cuando pedís detalle ("explicame más", "en detalle")
 const MAX_TOKENS_CORTA = 450;      // de entrada: respuesta corta (la PC escribe unas 4 palabras por segundo)
 /** ¿Pidió una respuesta larga? */
@@ -437,13 +437,13 @@ export async function charlasRelacionadas(usuario, c, pregunta, { max = 3 } = {}
 async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null, contexto = '' } = {}) {
   const n = await nodoConfigurado();
   const memoria = (await recuerdos.listarRecuerdos(usuario.id)).map((r) => r.texto);
-  const datosLeadflow = contexto ? `\n\nDatos de hoy de LeadFlow y de sus finanzas (para hablar de clientes, tareas, cobros o plata usá SOLO estos datos; si algo no está, decí que no lo tenés; no hagas cuentas nuevas):\n${contexto.slice(0, 5000)}` : '';
+  const datosLeadflow = contexto ? `\n\nDatos de hoy de LeadFlow y de sus finanzas (para hablar de clientes, tareas, cobros o plata usá SOLO estos datos; si algo no está, decí que no lo tenés; no hagas cuentas nuevas):\n${contexto.slice(0, 3000)}` : '';
   const respuesta = await mensajeLeti(c, mensajeId, { texto: '', estado: 'pendiente', accion: '' });
   const pregunta = [...mensajes].reverse().find((m) => m.rol === 'usuario')?.texto || '';
-  const anteriores = await charlasRelacionadas(usuario, c, pregunta).catch(() => []);
+  const anteriores = await charlasRelacionadas(usuario, c, pregunta, { max: 2 }).catch(() => []);
   const fechaCorta = (f) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(f));
   const charlas = anteriores.length
-    ? `\n\nDe charlas anteriores con él sobre este tema (usalo si sirve; si te pregunta qué hablaron, contáselo):\n${anteriores.map((a) => `- El ${fechaCorta(a.fecha)} preguntó: "${a.pregunta.slice(0, 300)}". Le respondiste: "${a.respuesta.slice(0, 700)}"`).join('\n')}`
+    ? `\n\nDe charlas anteriores con él sobre este tema (usalo si sirve; si te pregunta qué hablaron, contáselo):\n${anteriores.map((a) => `- El ${fechaCorta(a.fecha)} preguntó: "${a.pregunta.slice(0, 200)}". Le respondiste: "${a.respuesta.slice(0, 400)}"`).join('\n')}`
     : '';
   const trabajo = await nodo.encolar({
     tipo: nodo.TIPO_LETI,

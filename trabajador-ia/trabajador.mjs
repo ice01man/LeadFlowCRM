@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearBiblioteca } from './biblioteca.mjs';
@@ -21,7 +22,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.16.4';
+const VERSION = '1.16.5';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -139,6 +140,20 @@ function cambiarDeModelo(nuevo) {
   modeloEnMemoria = nuevo;
 }
 
+/**
+ * POST con la respuesta en streaming, con node:http y no con fetch: fetch corta a los 5 minutos si el modelo
+ * todavía no empezó a escribir ("fetch failed"), y con un mensaje largo la PC puede tardar más en leerlo.
+ * Los tiempos los controla chatOllama.
+ */
+function postStream(url, cuerpo, signal) {
+  return new Promise((ok, mal) => {
+    const u = new URL(url);
+    const req = (u.protocol === 'https:' ? https : http).request(u, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(cuerpo) }, signal }, ok);
+    req.on('error', mal);
+    req.end(cuerpo);
+  });
+}
+
 async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens = 90e3, total = 20 * 60e3, alEscribir = null } = {}) {
   cambiarDeModelo(modeloValido(cuerpo.model));
   const control = new AbortController();
@@ -148,20 +163,17 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
   const alAbortar = () => cortar('Se canceló.');
   signal?.addEventListener('abort', alAbortar, { once: true });
   try {
-    const r = await fetch(`${CONF.ollama}/api/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      // think: false → sin "pensar en voz alta" (Qwen3 lo hace por defecto: gasta minutos y a veces deja la respuesta vacía)
-      body: JSON.stringify({ ...cuerpo, model: modeloValido(cuerpo.model), stream: true, keep_alive: -1, think: false }),
-      signal: control.signal,
-    });
-    if (!r.ok) throw new Error(`Ollama respondió ${r.status}`);
+    // think: false → sin "pensar en voz alta" (Qwen3 lo hace por defecto: gasta minutos y a veces deja la respuesta vacía)
+    const inicio = Date.now();
+    const r = await postStream(`${CONF.ollama}/api/chat`, JSON.stringify({ ...cuerpo, model: modeloValido(cuerpo.model), stream: true, keep_alive: -1, think: false }), control.signal);
+    if (r.statusCode < 200 || r.statusCode >= 300) { r.resume(); throw new Error(`Ollama respondió ${r.statusCode}`); }
+    let medida = null;
     let texto = '';
     let pensado = 0;
     let motivoFin = '';
     let resto = '';
     const decod = new TextDecoder();
-    for await (const pedazo of r.body) {
+    for await (const pedazo of r) {
       resto += decod.decode(pedazo, { stream: true });
       const lineas = resto.split('\n');
       resto = lineas.pop();
@@ -171,13 +183,15 @@ async function chatOllama(cuerpo, { signal, primerToken = 6 * 60e3, entreTokens 
         if (j.error) throw new Error(`Ollama: ${j.error}`);
         texto += j.message?.content || '';
         pensado += (j.message?.thinking || '').length;
-        if (j.done) motivoFin = j.done_reason || '';
+        if (j.done) { motivoFin = j.done_reason || ''; medida = j; }
       }
       if (alEscribir && texto) alEscribir(texto);
       clearTimeout(espera);
       espera = setTimeout(() => cortar('El modelo dejó de responder a mitad de camino.'), entreTokens);
     }
-    if (resto.trim()) { const j = JSON.parse(resto); texto += j.message?.content || ''; pensado += (j.message?.thinking || '').length; if (j.done) motivoFin = j.done_reason || ''; }
+    if (resto.trim()) { const j = JSON.parse(resto); texto += j.message?.content || ''; pensado += (j.message?.thinking || '').length; if (j.done) { motivoFin = j.done_reason || ''; medida = j; } }
+    // Para saber dónde se va el tiempo: leer el mensaje (prompt) o escribir la respuesta
+    if (medida?.prompt_eval_count != null) log(`Modelo: leyó ${medida.prompt_eval_count} tokens en ${Math.round((medida.prompt_eval_duration || 0) / 1e9)} s y escribió ${medida.eval_count || 0} en ${Math.round((medida.eval_duration || 0) / 1e9)} s (total ${Math.round((Date.now() - inicio) / 1000)} s).`);
     if (!texto.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim()) log(`Ollama devolvió una respuesta vacía (fin: ${motivoFin || 'sin dato'}${pensado ? `, pensó ${pensado} caracteres` : ''}).`);
     return texto;
   } catch (e) {
