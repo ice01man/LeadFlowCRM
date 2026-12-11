@@ -152,6 +152,23 @@ export async function textoListo(trabajo, respuesta) {
   try { datos = JSON.parse(respuesta); } catch { datos = { texto: '' }; }
   const fases = extraerPlan(datos.texto);
   const total = fases.reduce((a, f) => a + f.tareas.length, 0);
+  if (!total && String(datos.texto || '').trim().length > 200) {
+    // El documento no trae renglones "Semana 2: …" / "Fase 1: …" (tablas, títulos sueltos…):
+    // Leti lo pasa al formato fijo, sin inventar tareas, y el código saca fases y fechas de eso.
+    await db.plataforma.letiMensajes.update(m._id, { avance: `${r.archivo} no trae el cronograma en renglones; lo estoy ordenando en fases y semanas…` });
+    const t = await nodo.encolar({
+      tipo: nodo.TIPO_LETI,
+      entrada: {
+        sistema: instruccionesPlan(r.cliente),
+        mensajes: [{ role: 'user', content: `Este es el documento del plan de trabajo de ${r.cliente} (${r.archivo}). Pasalo al formato pedido usando SOLO las tareas y los plazos que figuran en el documento, sin inventar:\n\n${String(datos.texto).slice(0, 6000)}` }],
+        maxTokens: 1400,
+        biblioteca: 'no',
+      },
+      ref: { mensajeId: String(m._id), conversacionId: r.conversacionId, planGenerado: { organizacionId: r.organizacionId, cliente: r.cliente, archivo: r.archivo }, usuarioId: r.usuarioId },
+    });
+    await db.plataforma.letiMensajes.update(m._id, { trabajoId: String(t._id) });
+    return;
+  }
   if (!total) {
     await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto: `Leí ${r.archivo}, pero no encontré un cronograma que pueda cargar: busco renglones como "Fase 1: …" con viñetas abajo, o "Semana 2: …", "Mes 3: …". Si el plan está en una tabla o en otro formato, decime cómo está armado y lo ajusto.` });
     return;
@@ -216,7 +233,7 @@ export async function generadoListo(trabajo, respuesta) {
     await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', parcial: '', segundos, texto: `Armé esto, pero no me quedó con formato de fases y tareas para cargarlo:\n\n${String(respuesta || '').slice(0, 3000)}\n\nDecime "armá el plan de ${r.planGenerado.cliente}" de nuevo y lo rehago.` });
     return;
   }
-  const texto = await proponer({ _id: r.conversacionId }, { _id: r.planGenerado.organizacionId, nombre: r.planGenerado.cliente }, fases, 'lo que hablamos y lo que estudié');
+  const texto = await proponer({ _id: r.conversacionId }, { _id: r.planGenerado.organizacionId, nombre: r.planGenerado.cliente }, fases, r.planGenerado.archivo || 'lo que hablamos y lo que estudié');
   await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', parcial: '', segundos, texto, accion: 'plan' });
 }
 
