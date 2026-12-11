@@ -22,7 +22,6 @@ let sondeo = null;
 
 const app = vaciar(document.getElementById('app'));
 const chip = el('span', { class: 'semaforo' });
-const versiones = el('span', { class: 'suave chico-texto' });
 const listaConv = el('nav', { class: 'leti-conversaciones', 'aria-label': 'Conversaciones' });
 const hilo = el('div', { class: 'leti-hilo', 'aria-live': 'polite' });
 const entrada = el('textarea', { id: 'leti-texto', rows: '1', maxlength: '2000', placeholder: `Escribile a Leti…${tactil ? '' : ' (Enter envía, Shift+Enter baja de línea)'}`, 'aria-label': 'Mensaje para Leti' });
@@ -85,8 +84,6 @@ function dibujarEstado() {
   const l = estado.leti;
   chip.className = `semaforo ${l.estado === 'disponible' ? 'verde' : l.estado === 'no_disponible' ? 'rojo' : ''}`;
   chip.textContent = l.estado === 'disponible' ? 'Disponible' : l.texto;
-  const v = estado.versiones || {};
-  versiones.textContent = ` Leti ${v.trabajador || 'sin datos'} · LeadFlow ${v.leadflow || '—'}`;
 }
 
 function dibujarLista() {
@@ -306,7 +303,7 @@ nuevaCharla.addEventListener('click', () => abrir(null));
 
 poner(app,
   el('div', { class: 'encabezado' },
-    el('div', {}, el('h1', {}, 'Leti'), el('p', { class: 'sub' }, chip, versiones)),
+    el('div', {}, el('h1', {}, 'Leti'), el('p', { class: 'sub' }, chip)),
     el('div', { class: 'acciones' }, nuevaCharla, el('a', { href: '/plataforma#ia', class: 'boton secundario chico', title: 'Biblioteca, aprendizaje, personalidad y voz de Leti' }, 'Ajustes'))),
   el('div', { class: 'leti-pantalla sin-lateral' }, el('section', { class: 'leti-chat' }, hilo, formulario)));
 

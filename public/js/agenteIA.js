@@ -115,7 +115,7 @@ export function panelIA(contenedor) {
           el('dt', {}, 'Última consulta'), el('dd', {}, x.ultimoLatido ? fechaHora(x.ultimoLatido) : 'Nunca'),
           el('dt', {}, 'Modelo'), el('dd', {}, x.info?.modelo || '—'),
           el('dt', {}, 'Ollama'), el('dd', {}, x.info?.version ? (x.info.ollama ? 'Respondiendo' : 'No responde en la PC') : '—'),
-          el('dt', {}, 'Trabajador'), el('dd', {}, x.info?.version ? `Versión ${x.info.version}${x.info.maquina ? ` en ${x.info.maquina}` : ''}` : '—'),
+          el('dt', {}, 'Versiones'), el('dd', {}, `Leti (trabajador de la PC) ${x.info?.version || 'sin datos'}${x.info?.maquina ? ` en ${x.info.maquina}` : ''} · LeadFlow ${x.versionLeadflow || '—'}`),
           el('dt', {}, 'Recursos'), el('dd', {}, textoRecursos(x.info?.recursos)),
           x.info?.reinicio ? [el('dt', {}, 'Actualizaciones'), el('dd', { class: 'texto-alerta' }, 'Ubuntu pide reiniciar por actualizaciones: la PC se reinicia sola a las 3:00 (o decile a Leti "reiniciá la PC").')] : null,
           el('dt', {}, 'Leti'), el('dd', {}, x.leti?.estado === 'disponible' ? el('a', { href: '/leti' }, 'Disponible (escuchando todo el día)') : (x.leti?.texto || '—')),

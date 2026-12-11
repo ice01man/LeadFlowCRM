@@ -1,6 +1,7 @@
 // PC de IA (nodo): estado con semáforo, clave del trabajador y cola de trabajos.
 // La PC no recibe conexiones: consulta cada `cadaMinutos` dentro del horario, toma trabajos y devuelve resultados.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { db } from '../store/index.js';
 import { badRequest, noEncontrado, noAutorizado } from '../utils/errores.js';
@@ -9,6 +10,7 @@ const CODIGO = 'principal';
 const MIN = 60e3;
 const RESERVA_MINUTOS = 15;      // si la PC tomó un trabajo y no respondió en este tiempo, se vuelve a ofrecer
 const MAX_INTENTOS = 3;
+const VERSION_APP = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version; } catch { return ''; } })();
 const MAX_POR_CONSULTA = 20;
 export const TIPO_LETI = 'leti_chat';
 export const TIPO_ACCION_PC = 'pc_accion';               // música y otras acciones de Leti en la PC
@@ -96,6 +98,7 @@ export async function resumen(ahora = new Date()) {
     info: nodo?.info || {},
     leti: estadoLeti(nodo, ahora),
     cola: { pendientes, tomados, hechos24, errores24 },
+    versionLeadflow: VERSION_APP,
   };
 }
 
