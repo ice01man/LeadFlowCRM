@@ -502,7 +502,8 @@ const MAX_DOC = 10 * 1024 * 1024;
  * Un archivo adjunto en el chat: viaja a la PC, que lo guarda en su biblioteca (en el SSD) y lo indexa.
  * El contenido no queda en LeadFlow: solo el nombre. Desde ese momento, Leti responde primero desde ese documento.
  */
-export async function adjuntar(usuario, body = {}) {
+/** Nombre, extensión y contenido (base64) de un archivo subido, ya validados. */
+function archivoSubido(body) {
   const nombre = String(body.nombre || '').replace(/[\\/]/g, '_').trim().slice(0, 120);
   const ext = (/\.([a-z0-9]+)$/i.exec(nombre)?.[1] || '').toLowerCase();
   if (!EXTENSIONES_DOC.includes(ext)) throw badRequest(`Puedo leer ${EXTENSIONES_DOC.map((e) => e.toUpperCase()).join(', ')}.`);
@@ -512,6 +513,41 @@ export async function adjuntar(usuario, body = {}) {
   if (!bytes.length) throw badRequest('El archivo está vacío.');
   if (bytes.length > MAX_DOC) throw badRequest('El archivo es muy grande (máximo 10 MB).');
   if (ext === 'pdf' && bytes.subarray(0, 5).toString() !== '%PDF-') throw badRequest('El archivo no es un PDF.');
+  return { nombre, ext, contenido, bytes };
+}
+
+const MATERIA_ESTUDIO = 'Estudio';
+const limpiarMateria = (m) => String(m || '').replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+
+/**
+ * Plataforma → Agente IA → Biblioteca: el archivo va directo a una carpeta de estudio de la PC (no a "Del chat"
+ * ni a una charla). La PC lo guarda, lo indexa y Leti lo estudia en su horario.
+ */
+export async function subirABiblioteca(usuario, body = {}) {
+  const { nombre, contenido } = archivoSubido(body);
+  const materia = limpiarMateria(body.materia) || MATERIA_ESTUDIO;
+  if (/^del chat$/i.test(materia)) throw badRequest('Elegí una carpeta de estudio (la de "Del chat" es para lo que adjuntás en las charlas).');
+  await nodoConfigurado();
+  const t = await nodo.encolar({ tipo: nodo.TIPO_DOCUMENTO, entrada: { nombre, contenido, materia }, ref: { biblioteca: true, usuarioId: String(usuario.id), nombre, materia } });
+  return { _id: String(t._id), nombre, materia, estado: 'pendiente' };
+}
+
+/** Las últimas subidas a la biblioteca y cómo terminaron. */
+export async function subidasBiblioteca() {
+  const lista = await db.plataforma.trabajosIA.list({ tipo: nodo.TIPO_DOCUMENTO, 'ref.biblioteca': true }, { sort: { createdAt: -1 }, limit: 20 });
+  return lista.map((t) => {
+    let r = {};
+    try { r = t.estado === 'hecho' ? JSON.parse(t.resultado) : {}; } catch { /* sin detalle */ }
+    return {
+      _id: String(t._id), nombre: t.ref.nombre, materia: r.materia || t.ref.materia, creado: t.createdAt,
+      estado: t.estado === 'hecho' ? (Number(r.fragmentos) ? 'listo' : 'sin_texto') : t.estado === 'error' ? 'error' : 'pendiente',
+      archivo: r.archivo || '', paginas: Number(r.paginas) || 0, error: String(t.error || r.error || '').slice(0, 200),
+    };
+  });
+}
+
+export async function adjuntar(usuario, body = {}) {
+  const { nombre, ext, contenido, bytes } = archivoSubido(body);
   // Una planilla de gastos (hoja por mes) va a Finanzas, no a la biblioteca: Leti te muestra qué leyó y espera tu OK
   const planilla = ext === 'xlsx' && (usuario.esSuperadmin || usuario.rol === 'superadmin') ? excel.planilla(bytes) : null;
   if (planilla) {
@@ -538,6 +574,7 @@ export async function adjuntar(usuario, body = {}) {
 
 nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
   if (trabajo.ref?.plan) return letiPlan.textoListo(trabajo, respuesta);
+  if (trabajo.ref?.biblioteca) return; // subida desde Plataforma: el resultado queda en el trabajo
   const { mensajeId, conversacionId } = trabajo.ref || {};
   const m = mensajeId && await db.plataforma.letiMensajes.get(mensajeId);
   if (!m || m.estado !== 'pendiente') return;

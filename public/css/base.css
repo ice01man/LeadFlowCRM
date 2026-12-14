@@ -858,3 +858,9 @@ tr.editando input, tr.editando select { margin: 0; width: 100%; min-width: 0; }
 .leti-horario { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
 .leti-horario select { width: auto; margin: 0; }
 .leti-horario input[type=checkbox] { width: auto; margin: 0 4px 0 10px; }
+
+/* Leti: subir documentos a la biblioteca de estudio */
+.leti-subir { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.leti-subir input[type="text"] { flex: 1 1 12rem; }
+.leti-subidas { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .9rem; }
+.leti-subidas li { margin: .2rem 0; }

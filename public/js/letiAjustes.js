@@ -21,6 +21,48 @@ export async function panelLeti(contenedor) {
     try { localStorage.setItem('leti-biblioteca', selector.value); } catch { /* sin almacenamiento */ }
     aviso('Listo: Leti va a usar esa opción en este dispositivo.');
   });
+  // ---------- Subir a la biblioteca de estudio (directo a una carpeta de la PC, sin pasar por una charla) ----------
+  const carpetas = [...new Set(['Estudio', ...materias.map((m) => m.nombre).filter((n) => n !== 'Del chat')])];
+  const carpeta = el('select', { id: 'leti-subir-carpeta' },
+    carpetas.map((n) => el('option', { value: n }, n)),
+    el('option', { value: '__nueva' }, 'Carpeta nueva…'));
+  const nueva = el('input', { type: 'text', maxlength: '60', placeholder: 'Nombre de la carpeta (p. ej. ITIL 4)', hidden: true, 'aria-label': 'Nombre de la carpeta nueva' });
+  carpeta.addEventListener('change', () => { nueva.hidden = carpeta.value !== '__nueva'; if (!nueva.hidden) nueva.focus(); });
+  const archivos = el('input', { type: 'file', multiple: true, accept: '.pdf,.docx,.doc,.odt,.pptx,.txt,.md,.csv,.xlsx', 'aria-label': 'Archivos para la biblioteca' });
+  const subir = el('button', { type: 'button', class: 'chico' }, 'Subir a la biblioteca');
+  const listaSubidas = el('ul', { class: 'leti-subidas' });
+  const ESTADOS = { pendiente: 'esperando a la PC…', listo: 'guardado; lo estudia en su horario', sin_texto: 'guardado, pero sin texto (¿escaneado?)', error: 'no se pudo' };
+  let repaso = null;
+  async function dibujarSubidas() {
+    const lista = await api('GET', '/plataforma/leti/biblioteca').catch(() => []);
+    poner(vaciar(listaSubidas), lista.slice(0, 8).map((s) => el('li', { class: s.estado === 'error' ? 'texto-alerta' : '' },
+      `${s.archivo || s.nombre} → ${s.materia}: ${ESTADOS[s.estado] || s.estado}${s.paginas > 1 ? ` (${s.paginas} páginas)` : ''}${s.error ? ` · ${s.error}` : ''}`)));
+    clearTimeout(repaso);
+    if (lista.some((s) => s.estado === 'pendiente') && contenedor.isConnected) repaso = setTimeout(dibujarSubidas, 15000);
+  }
+  subir.addEventListener('click', () => conBoton(subir, async () => {
+    const elegidos = [...(archivos.files || [])];
+    if (!elegidos.length) { aviso('Elegí uno o más archivos.', 'error'); return; }
+    const materia = carpeta.value === '__nueva' ? nueva.value.trim() : carpeta.value;
+    if (!materia) { aviso('Poné el nombre de la carpeta nueva.', 'error'); return; }
+    let ok = 0;
+    for (const archivo of elegidos) {
+      if (archivo.size > 10 * 1024 * 1024) { aviso(`${archivo.name} es muy grande: el máximo es 10 MB.`, 'error'); continue; }
+      const contenido = await new Promise((bien, mal) => {
+        const lector = new FileReader();
+        lector.onload = () => bien(String(lector.result));
+        lector.onerror = () => mal(new Error(`No pude leer ${archivo.name}.`));
+        lector.readAsDataURL(archivo);
+      });
+      await api('POST', '/plataforma/leti/biblioteca', { nombre: archivo.name, contenido, materia });
+      ok += 1;
+    }
+    archivos.value = '';
+    if (ok) aviso(`Listo: ${ok} archivo${ok === 1 ? '' : 's'} para "${materia}". La PC los guarda en unos segundos y Leti los estudia en su horario.`);
+    await dibujarSubidas();
+  }));
+  dibujarSubidas();
+
   // ---------- Personalidad ----------
   const indicaciones = el('textarea', { id: 'leti-indicaciones', rows: '4', maxlength: '2000', placeholder: 'Por ejemplo: llamame Pau; cuando te pida un mail, dame dos versiones; estudio Análisis de Sistemas en ESBA.' });
   indicaciones.value = estado.instrucciones || '';
@@ -89,6 +131,10 @@ export async function panelLeti(contenedor) {
     modelos.length ? selectorModelo : null,
     modelos.length ? el('p', { class: 'suave chico-texto' }, [estado.modelo, ...modelos.filter((m) => m !== estado.modelo)].map(pistaModelo).filter(Boolean).join(' ')) : null,
     el('label', {}, 'Horario de estudio de la biblioteca'), horario,
+    el('label', { for: 'leti-subir-carpeta' }, 'Subir documentos para que Leti los estudie'),
+    el('div', { class: 'leti-subir' }, carpeta, nueva, archivos, subir),
+    el('p', { class: 'suave chico-texto' }, 'Van directo a la biblioteca de la PC (SSD), a la carpeta que elijas; no pasan por una charla. Máximo 10 MB por archivo.'),
+    listaSubidas,
     el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta en este dispositivo') : null,
