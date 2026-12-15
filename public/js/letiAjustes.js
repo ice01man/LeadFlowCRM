@@ -28,7 +28,15 @@ export async function panelLeti(contenedor) {
     el('option', { value: '__nueva' }, 'Carpeta nueva…'));
   const nueva = el('input', { type: 'text', maxlength: '60', placeholder: 'Nombre de la carpeta (p. ej. ITIL 4)', hidden: true, 'aria-label': 'Nombre de la carpeta nueva' });
   carpeta.addEventListener('change', () => { nueva.hidden = carpeta.value !== '__nueva'; if (!nueva.hidden) nueva.focus(); });
-  const archivos = el('input', { type: 'file', multiple: true, accept: '.pdf,.docx,.doc,.odt,.pptx,.txt,.md,.csv,.xlsx', 'aria-label': 'Archivos para la biblioteca' });
+  // El selector nativo del navegador se ve distinto en cada uno: queda oculto y lo abre un botón con el estilo de la app
+  const archivos = el('input', { type: 'file', multiple: true, accept: '.pdf,.docx,.doc,.odt,.pptx,.txt,.md,.csv,.xlsx', class: 'oculto-archivo', tabindex: '-1', 'aria-hidden': 'true' });
+  const elegir = el('button', { type: 'button', class: 'secundario chico' }, 'Elegir archivos');
+  const elegidosTexto = el('span', { class: 'suave chico-texto leti-subir-elegidos' }, 'Ningún archivo elegido');
+  elegir.addEventListener('click', () => archivos.click());
+  archivos.addEventListener('change', () => {
+    const n = archivos.files?.length || 0;
+    elegidosTexto.textContent = !n ? 'Ningún archivo elegido' : n === 1 ? archivos.files[0].name : `${n} archivos elegidos`;
+  });
   const subir = el('button', { type: 'button', class: 'chico' }, 'Subir a la biblioteca');
   const listaSubidas = el('ul', { class: 'leti-subidas' });
   const ESTADOS = { pendiente: 'esperando a la PC…', listo: 'guardado; lo estudia en su horario', sin_texto: 'guardado, pero sin texto (¿escaneado?)', error: 'no se pudo' };
@@ -58,6 +66,7 @@ export async function panelLeti(contenedor) {
       ok += 1;
     }
     archivos.value = '';
+    elegidosTexto.textContent = 'Ningún archivo elegido';
     if (ok) aviso(`Listo: ${ok} archivo${ok === 1 ? '' : 's'} para "${materia}". La PC los guarda en unos segundos y Leti los estudia en su horario.`);
     await dibujarSubidas();
   }));
@@ -132,7 +141,8 @@ export async function panelLeti(contenedor) {
     modelos.length ? el('p', { class: 'suave chico-texto' }, [estado.modelo, ...modelos.filter((m) => m !== estado.modelo)].map(pistaModelo).filter(Boolean).join(' ')) : null,
     el('label', {}, 'Horario de estudio de la biblioteca'), horario,
     el('label', { for: 'leti-subir-carpeta' }, 'Subir documentos para que Leti los estudie'),
-    el('div', { class: 'leti-subir' }, carpeta, nueva, archivos, subir),
+    el('div', { class: 'leti-subir' }, carpeta, nueva),
+    el('div', { class: 'leti-subir' }, archivos, elegir, elegidosTexto, subir),
     el('p', { class: 'suave chico-texto' }, 'Van directo a la biblioteca de la PC (SSD), a la carpeta que elijas; no pasan por una charla. Máximo 10 MB por archivo.'),
     listaSubidas,
     el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,

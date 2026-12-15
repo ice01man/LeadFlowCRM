@@ -860,7 +860,11 @@ tr.editando input, tr.editando select { margin: 0; width: 100%; min-width: 0; }
 .leti-horario input[type=checkbox] { width: auto; margin: 0 4px 0 10px; }
 
 /* Leti: subir documentos a la biblioteca de estudio */
-.leti-subir { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.leti-subir { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .5rem; }
+.leti-subir select { width: auto; min-width: 12rem; flex: 0 1 16rem; }
 .leti-subir input[type="text"] { flex: 1 1 12rem; }
+.leti-subir button { margin-top: 0; }
+.leti-subir-elegidos { flex: 0 1 auto; max-width: 18rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oculto-archivo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .leti-subidas { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .9rem; }
 .leti-subidas li { margin: .2rem 0; }
