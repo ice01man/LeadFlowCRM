@@ -247,14 +247,15 @@ export async function resumenClientes(ahora = new Date()) {
       accionesPendientes,
       cobros: { totales: c.totales, proximo: c.proximo, cantidad: c.items.length },
       diagnosticoId: diagnosticos.get(String(o._id)) || null,
-      _id: o._id, nombre: o.nombre, verticalCodigo: o.verticalCodigo, activa: o.activa, plan: o.plan,
+      _id: o._id, nombre: o.nombre, verticalCodigo: o.verticalCodigo, activa: o.activa, plan: o.plan, interna: o.interna === true,
       metricas, uso: semaforoUso(metricas.ultimaActividad, ahora),
       consultoria: plan ? { titulo: plan.titulo, fechaFin: plan.fechaFin, ...resumenPlan(plan, ahora) } : null,
     };
   }));
   // Totales de la cartera por moneda (sin conversión).
   const cartera = {};
-  for (const cl of clientes) {
+  clientes.sort((a, b) => Number(a.interna) - Number(b.interna)); // las internas, al final
+  for (const cl of clientes.filter((x) => !x.interna)) {
     for (const [moneda, t] of Object.entries(cl.cobros.totales)) {
       const acc = (cartera[moneda] ||= { total: 0, cobrado: 0, porCobrar: 0, listo: 0, facturado: 0, vencido: 0 });
       for (const k of Object.keys(acc)) acc[k] += t[k];

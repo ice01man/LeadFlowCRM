@@ -102,6 +102,7 @@ async function cargarOrgs() {
   listaOrgs.append(el('table', {},
     el('thead', {}, el('tr', {}, ['Nombre', 'Rubro', 'Plan', 'Estado', 'Alta', ''].map((t) => el('th', {}, t)))),
     el('tbody', {}, orgs.map((o) => {
+      const editar = el('button', { type: 'button', class: 'secundario chico' }, 'Editar');
       const boton = el('button', { type: 'button', class: o.activa ? 'peligro chico' : 'secundario chico' }, o.activa ? 'Suspender' : 'Reactivar');
       boton.addEventListener('click', () => conBoton(boton, async () => {
         if (o.activa && !confirm(`¿Suspender "${o.nombre}"? Sus usuarios no van a poder ingresar.`)) return;
@@ -109,14 +110,38 @@ async function cargarOrgs() {
         aviso(o.activa ? 'Organización suspendida.' : 'Organización reactivada.');
         await cargarOrgs();
       }));
-      return el('tr', {},
+      const fila = el('tr', {},
         el('td', {}, o.nombre, o.cuit ? el('div', { class: 'suave' }, o.cuit) : null),
         el('td', {}, nombreVertical(o.verticalCodigo)),
         el('td', {}, PLANES.find(([v]) => v === o.plan)?.[1] || o.plan),
-        el('td', {}, el('span', { class: `etiqueta ${o.activa ? 'ok' : 'no'}` }, o.activa ? 'Activa' : 'Suspendida')),
+        el('td', {}, el('span', { class: `etiqueta ${o.activa ? 'ok' : 'no'}` }, o.activa ? 'Activa' : 'Suspendida'),
+          o.interna ? el('span', { class: 'etiqueta', title: 'Organización propia: no cuenta como cliente ni suma a la cartera' }, 'Interna') : null),
         el('td', {}, fecha(o.createdAt)),
-        el('td', { class: 'num' }, boton));
+        el('td', { class: 'num acciones-fila' }, editar, boton));
+      editar.addEventListener('click', () => fila.replaceWith(filaEdicion(o)));
+      return fila;
     }))));
+}
+
+/** La fila de una organización, abierta para editar: nombre, CUIT, plan y si es interna. */
+function filaEdicion(o) {
+  const nombre = el('input', { type: 'text', value: o.nombre, maxlength: '120', 'aria-label': 'Nombre' });
+  const cuit = el('input', { type: 'text', value: o.cuit || '', maxlength: '13', placeholder: '20-12345678-3', 'aria-label': 'CUIT' });
+  const plan = el('select', { 'aria-label': 'Plan' }, PLANES.map(([v, t]) => el('option', { value: v, selected: v === o.plan }, t)));
+  const interna = el('input', { type: 'checkbox', id: `interna-${o._id}`, checked: o.interna === true });
+  const guardar = el('button', { type: 'button', class: 'chico' }, 'Guardar');
+  const cancelar = el('button', { type: 'button', class: 'secundario chico', onclick: () => cargarOrgs() }, 'Cancelar');
+  guardar.addEventListener('click', () => conBoton(guardar, async () => {
+    await api('PATCH', `/organizaciones/${o._id}`, { nombre: nombre.value.trim(), cuit: cuit.value.trim(), plan: plan.value, interna: interna.checked });
+    aviso(`Guardé los cambios de ${nombre.value.trim()}.`);
+    await cargarOrgs();
+  }));
+  return el('tr', { class: 'fila-edicion' },
+    el('td', {}, nombre, cuit),
+    el('td', {}, el('label', { class: 'check', for: `interna-${o._id}` }, interna, ' Interna (propia, no es un cliente)')),
+    el('td', {}, plan),
+    el('td', { colspan: '2' }, el('span', { class: 'suave chico-texto' }, 'Las internas no suman a la cartera ni a los cobros, y van al final de "Mis clientes".')),
+    el('td', { class: 'num acciones-fila' }, guardar, cancelar));
 }
 
 // ---------- Verticales ----------

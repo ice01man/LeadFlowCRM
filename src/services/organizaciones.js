@@ -62,7 +62,7 @@ export async function actualizar(id, datos = {}) {
     if (!PLANES.includes(datos.plan)) throw badRequest(`Plan inválido. Opciones: ${PLANES.join(', ')}.`);
     patch.plan = datos.plan;
   }
-  for (const campo of ['activa', 'llmActivo']) {
+  for (const campo of ['activa', 'llmActivo', 'interna']) {
     if (datos[campo] === undefined) continue;
     if (typeof datos[campo] !== 'boolean') throw badRequest(`${campo} debe ser true o false.`);
     patch[campo] = datos[campo];

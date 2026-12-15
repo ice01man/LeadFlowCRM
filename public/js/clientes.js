@@ -26,7 +26,7 @@ function tarjeta(c) {
   const mini = (n, t) => el('div', {}, el('strong', {}, n), t);
   return el('article', { class: 'cliente' },
     el('div', { class: 'encabezado' },
-      el('div', {}, el('h2', {}, c.nombre), el('span', { class: 'suave chico-texto' }, `${rubro.get(c.verticalCodigo) || c.verticalCodigo}${c.activa ? '' : ' · suspendida'}`)),
+      el('div', {}, el('h2', {}, c.nombre), el('span', { class: 'suave chico-texto' }, `${rubro.get(c.verticalCodigo) || c.verticalCodigo}${c.interna ? ' · interna' : ''}${c.activa ? '' : ' · suspendida'}`)),
       el('span', { class: `semaforo ${c.uso.color}` }, c.uso.texto)),
     p ? el('div', {},
       el('div', { class: 'encabezado' }, el('span', { class: 'estado-plan' }, ESTADO_PLAN[p.estado]), el('strong', {}, `${p.avance} %`)),
@@ -72,7 +72,7 @@ const enCurso = clientes.filter((c) => c.consultoria?.estado === 'en_curso').len
 const atrasos = clientes.reduce((a, c) => a + (c.consultoria?.atrasadas || 0), 0);
 poner(app,
   el('div', { class: 'encabezado' },
-    el('div', {}, el('h1', {}, 'Mis clientes'), el('p', { class: 'sub' }, `${clientes.length} organizaciones · ${enCurso} con plan en curso${atrasos ? ` · ${atrasos} tarea${atrasos === 1 ? '' : 's'} de plan atrasada${atrasos === 1 ? '' : 's'}` : ''}`),
+    el('div', {}, el('h1', {}, 'Mis clientes'), el('p', { class: 'sub' }, `${clientes.filter((c) => !c.interna).length} clientes${clientes.some((c) => c.interna) ? ` (+${clientes.filter((c) => c.interna).length} interna${clientes.filter((c) => c.interna).length === 1 ? '' : 's'})` : ''} · ${enCurso} con plan en curso${atrasos ? ` · ${atrasos} tarea${atrasos === 1 ? '' : 's'} de plan atrasada${atrasos === 1 ? '' : 's'}` : ''}`),
       estadoIA ? semaforoIA(estadoIA) : null),
     el('div', { class: 'acciones' }, el('a', { class: 'boton', href: '/plataforma' }, 'Nuevo cliente'))),
   estadoIA?.estado === 'sin_conexion' ? el('a', { class: 'alerta-ia', href: '/plataforma#ia' }, el('strong', {}, 'El Agente IA no se comunica'), ` desde hace ${Math.floor((estadoIA.minutos ?? 0) / 60) ? `${Math.floor(estadoIA.minutos / 60)} h ` : ''}${(estadoIA.minutos ?? 0) % 60} min. Revisá que la PC esté encendida y con internet.`) : null,

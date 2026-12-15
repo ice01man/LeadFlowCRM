@@ -15,6 +15,8 @@ const organizacionSchema = new mongoose.Schema({
   // ARM: agentes de la organización. Autonomía por tipo de acción, reglas y última corrida (ver src/agentes/).
   arm: { type: mongoose.Schema.Types.Mixed, default: undefined },
   activa: { type: Boolean, default: true },
+  // Interna: una organización propia (p. ej. Revoluxia), no un cliente: no suma a la cartera ni a los cobros.
+  interna: { type: Boolean, default: false },
 }, { timestamps: true });
 
 organizacionSchema.index({ nombre: 1 }, { unique: true, collation: { locale: 'es', strength: 2 } });

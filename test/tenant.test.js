@@ -76,3 +76,18 @@ test('suspender una organización corta el acceso de sus usuarios al instante', 
   await s.api('PATCH', `/organizaciones/${granjaId}`, { token: sup, body: { activa: true } });
   assert.equal((await s.api('GET', '/auth/me', { token: vendedor })).status, 200);
 });
+
+test('el superadmin edita una organización (nombre, CUIT, plan) y la marca como interna', async () => {
+  const sup = await s.token('super@plataforma.test');
+  const granjaId = (await s.api('GET', '/auth/me', { token: adminGranja })).data.organizacion._id;
+  const antes = (await s.api('GET', '/organizaciones', { token: sup })).data.find((o) => o._id === granjaId);
+  let r = await s.api('PATCH', `/organizaciones/${granjaId}`, { token: sup, body: { nombre: 'Granja Editada', cuit: '20-12345678-3', plan: 'basico', interna: true } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.data.nombre, r.data.cuit, r.data.plan, r.data.interna], ['Granja Editada', '20-12345678-3', 'basico', true]);
+  const panel = (await s.api('GET', '/plataforma/clientes', { token: sup })).data;
+  assert.equal(panel.clientes.at(-1).nombre, 'Granja Editada'); // las internas van al final
+  assert.equal(panel.clientes.at(-1).interna, true);
+  assert.equal((await s.api('PATCH', `/organizaciones/${granjaId}`, { token: sup, body: { interna: 'si' } })).status, 400);
+  r = await s.api('PATCH', `/organizaciones/${granjaId}`, { token: sup, body: { nombre: antes.nombre, cuit: antes.cuit || '', plan: antes.plan, interna: false } });
+  assert.equal(r.status, 200);
+});

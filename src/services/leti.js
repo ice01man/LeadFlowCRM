@@ -244,6 +244,13 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: respuestaAccion, estado: 'listo', accion: 'crm' });
     return;
   }
+  // "Cargá estas 16 tareas en Revoluxia:" + la lista: las crea el código (todas), con tu OK
+  if (pedidoAgenda?.tipo === 'lista_org') {
+    let texto;
+    try { texto = await letiCRM.atender(usuario, c, pedidoAgenda); } catch (e) { texto = `No pude hacerlo: ${e.message}`; }
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'crm' });
+    return;
+  }
   // "Cargá el plan del PDF en el cliente X": lo arma el código con el texto del documento
   const pedidoPlan = letiPlan.interpretar(contenido);
   if (pedidoPlan) {
@@ -335,17 +342,38 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     return;
   }
   // Pregunta abierta sobre los clientes: la IA responde con el resumen de datos de LeadFlow.
+  // Solo lo que se pidió: si se habla de una organización, sus datos (no los de todas); las finanzas personales,
+  // solo si la pregunta es sobre su plata (no por la palabra "presupuesto" en una tarea de un cliente).
   const partes = [];
-  if (pedidoLF?.tipo === 'contexto') partes.push(leadflow.contextoParaIA(await leadflow.datosConsultor()));
   const normal = contenido.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (letiFinanzas.PREGUNTA_ABIERTA.test(normal)) partes.push(`Finanzas personales del mes:\n${await letiFinanzas.contexto(usuario)}`);
+  const orgDeLaCharla = await letiCRM.clienteDeLaCharla(contenido, mensajes.slice(-4)).catch(() => null);
+  if (pedidoLF?.tipo === 'contexto') {
+    const todos = await leadflow.datosConsultor();
+    const mencionado = orgDeLaCharla && todos.filter((x) => String(x._id || '') === String(orgDeLaCharla._id) || x.nombre === orgDeLaCharla.nombre);
+    partes.push(leadflow.contextoParaIA(mencionado?.length ? mencionado : todos));
+  }
+  const sobreSuPlata = letiFinanzas.PREGUNTA_ABIERTA.test(normal) && /\b(?:mis?|me|tengo|ando|estoy|gaste|gasto|cobro|cobre|debo|personal(?:es)?)\b/.test(normal);
+  if (sobreSuPlata && !orgDeLaCharla && contenido.length < 400) partes.push(`Finanzas personales del mes:\n${await letiFinanzas.contexto(usuario)}`);
   const contexto = partes.join('\n\n');
   // En automático, los saludos y mensajes cortos sin pregunta no buscan en los apuntes.
   const charla = /^(?:hola|buen[oa]s?|gracias|chau|dale|ok|genial|perfecto|jaja)/.test(normal) && normal.split(/\s+/).length < 8;
   // Preguntas sobre la PC no buscan en la biblioteca ("memoria" no es la de un libro de finanzas)
   const sobrePC = /\b(?:la\s+pc|la\s+compu|ram|procesador|cpu|ollama|ubuntu|swap|el\s+disco|temperatura)\b/.test(normal);
   const enAuto = (!biblioteca || biblioteca === 'auto') && (charla || sobrePC || normal.split(/\s+/).length < 3);
-  return pedirRespuesta(usuario, c, mensajes, { biblioteca: enAuto ? 'no' : biblioteca, contexto });
+  return pedirRespuesta(usuario, c, mensajes, { biblioteca: enAuto ? 'no' : biblioteca, contexto, org: orgDeLaCharla });
+}
+
+/** Documentos (PDF adjuntados en charlas) que son de esta organización: los de sus planes y los que llevan su nombre. */
+async function documentosDeLaOrg(org) {
+  if (!org) return [];
+  const archivos = new Set();
+  const planes = await db.plataforma.trabajosIA.list({ tipo: nodo.TIPO_DOCUMENTO, 'ref.plan': true, 'ref.organizacionId': String(org._id) }, { limit: 50 }).catch(() => []);
+  for (const t of planes) if (t.ref?.archivo) archivos.add(t.ref.archivo);
+  const sin = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const palabras = sin(org.nombre).split(/[^a-z0-9]+/).filter((p) => p.length >= 4);
+  const convs = await db.plataforma.letiConversaciones.list({}, { sort: { ultimaActividad: -1 }, limit: 200 }).catch(() => []);
+  for (const x of convs) if (x.documento?.archivo && palabras.some((p) => sin(x.documento.archivo).includes(p))) archivos.add(x.documento.archivo);
+  return [...archivos].slice(0, 30);
 }
 
 export async function estado(usuario) {
@@ -439,7 +467,7 @@ export async function charlasRelacionadas(usuario, c, pregunta, { max = 3 } = {}
   return candidatos.sort((a, b) => b.puntaje - a.puntaje || new Date(b.fecha) - new Date(a.fecha)).slice(0, max);
 }
 
-async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null, contexto = '' } = {}) {
+async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, biblioteca = 'auto', desde = null, contexto = '', org = null } = {}) {
   const n = await nodoConfigurado();
   const memoria = (await recuerdos.listarRecuerdos(usuario.id)).map((r) => r.texto);
   const datosLeadflow = contexto ? `\n\nDatos de hoy de LeadFlow y de sus finanzas (para hablar de clientes, tareas, cobros o plata usá SOLO estos datos; si algo no está, decí que no lo tenés; no hagas cuentas nuevas):\n${contexto.slice(0, 3000)}` : '';
@@ -456,7 +484,7 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
       // Lo fijo va en "sistema" y lo que cambia en cada mensaje va en "contexto" (la PC lo pega al último mensaje):
       // así Ollama reusa lo ya leído de la charla y responde mucho más rápido.
       sistema: instruccionesSistema(usuario, n.leti?.instrucciones || '', new Date(), memoria, n.leti?.modeloChat || n.info?.modelo || ''),
-      contexto: `Ahora son las ${new Intl.DateTimeFormat('es-AR', { timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())} (hora de Argentina).${datosLeadflow}${charlas}${textoSobreEstudio(n.info?.estudio)}`.trim(),
+      contexto: `Ahora son las ${new Intl.DateTimeFormat('es-AR', { timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date())} (hora de Argentina).${datosLeadflow}${charlas}${PREGUNTA_ESTUDIO.test(sinTildes(pregunta)) ? textoSobreEstudio(n.info?.estudio) : ''}\nRespondé solo lo que te pidió: no agregues datos de otros temas (finanzas, biblioteca, otros clientes) si no los preguntó.`.trim(),
       mensajes: historial(mensajes),
       maxTokens: pideDetalle(pregunta) ? MAX_TOKENS_RESPUESTA : MAX_TOKENS_CORTA,
       modelo: n.leti?.modeloChat || '',
@@ -465,6 +493,9 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
       pregunta: pregunta.slice(0, 500),
       // Si en esta charla adjuntó un documento, la PC busca primero ahí.
       ...(c.documento?.archivo ? { documento: c.documento.archivo } : {}),
+      // Lo adjuntado en las charlas son documentos de clientes: solo vale el de esta charla y los del cliente del que se habla
+      materiasPrivadas: ['Del chat'],
+      archivosPermitidos: await documentosDeLaOrg(org || await letiCRM.clienteDeLaCharla(pregunta, mensajes.slice(-4)).catch(() => null)),
     },
     ref: { mensajeId: String(respuesta._id), conversacionId: String(c._id), ...(desde ? { desde } : {}) },
   });
@@ -615,6 +646,8 @@ export function fingeAccion(texto) {
 }
 
 /** Lo que Leti sabe de su propio estudio (para que no lo invente si se lo preguntan con otras palabras). */
+const sinTildes = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const PREGUNTA_ESTUDIO = /\b(?:estudi\w*|aprendi\w*|aprendes|biblioteca|apuntes|leiste|leyendo|libros?|cursos?)\b/;
 function textoSobreEstudio(e) {
   if (!e || !e.documentos) return '';
   const hoy = e.hoy?.length ? `Hoy terminaste de estudiar: ${e.hoy.map((x) => x.archivo).join(', ')}.` : 'Hoy todavía no terminaste ningún documento.';

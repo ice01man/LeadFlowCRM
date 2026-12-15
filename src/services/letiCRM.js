@@ -119,7 +119,40 @@ const empresasActivas = async () => (await db.plataforma.organizaciones.list({},
 // ---------- Interpretación ----------
 
 /** Pedidos sobre seguimientos y agenda que se resuelven por código. */
+/**
+ * "Cargá estas 16 tareas en Revoluxia:" + la lista (con viñetas, numerada o un renglón por tarea).
+ * Devuelve { tipo: 'lista_org', pedido, items: [{ titulo, dia, fecha? }] } o null. Lo hace el código, no el modelo.
+ */
+export function listaParaCargar(textoOriginal = '') {
+  const lineas = String(textoOriginal).replace(/\r/g, '').split('\n').map((l) => l.trim());
+  const llenas = lineas.filter(Boolean);
+  if (llenas.length < 3) return null;
+  // El pedido: el primer renglón (o el último, si la lista va primero) que pide cargar/crear tareas
+  const PIDE = /\b(?:carg|cre|agreg|pas|sub|pon|met|gener|anot|suma|sumá|ingres|registr)\w*\b.*\b(?:tareas?|pendientes|actividades|acciones)\b|\b(?:tareas?|pendientes)\b.*\b(?:carg|cre|agreg|pas|sub|pon|met|gener|anot|ingres|registr)\w*/;
+  const esPedido = (l) => PIDE.test(sinAcentos(l)) && l.length <= 200;
+  const idxPedido = esPedido(llenas[0]) ? 0 : esPedido(llenas.at(-1)) ? llenas.length - 1 : -1;
+  if (idxPedido < 0) return null;
+  const pedido = llenas[idxPedido];
+  const resto = llenas.filter((_, i) => i !== idxPedido).join('\n');
+  let items = tareasDeTexto(resto);
+  // Un renglón por tarea (con o sin viñeta): si así salen más y la lista no está agrupada por días, va eso
+  const porRenglon = [];
+  for (const l of llenas.filter((_, i) => i !== idxPedido)) {
+    const titulo = l.replace(/^\s*(?:[-*•·]|\d{1,2}[.)-])\s*/, '').replace(/\*\*/g, '').replace(/[.;]$/, '').trim();
+    if (titulo.length >= 3 && !/:$/.test(titulo)) porRenglon.push({ dia: null, titulo: titulo.charAt(0).toUpperCase() + titulo.slice(1) });
+  }
+  if (porRenglon.length > items.length && items.every((x) => x.dia === null)) items = porRenglon;
+  if (items.length < 2) return null;
+  // Una fecha escrita en la tarea ("… el 20/12", "… el viernes") manda sobre el reparto automático
+  const conFecha = items.map((x) => {
+    const f = leerFecha(x.titulo);
+    return f && f.resto && f.resto.length >= 3 ? { dia: x.dia, titulo: f.resto.replace(/\s+(?:el|para\s+el|para|antes\s+del?)$/i, '').trim(), fecha: f.fecha } : x;
+  });
+  return { tipo: 'lista_org', pedido, items: conFecha.slice(0, 60) };
+}
+
 export function interpretar(textoOriginal = '') {
+  if (String(textoOriginal).includes('\n')) { const lista = listaParaCargar(textoOriginal); if (lista) return lista; }
   const original = String(textoOriginal).trim().replace(/^(?:(?:lett?[iyí]|bett?[iyí]|hola|che|dale|bueno)[\s,.:;!]+)+/i, '').replace(/[¿?¡!.]+$/g, '').replace(/^¿\s*/, '').trim();
   const t = sinAcentos(original);
   if (!t || t.length > 200) return null;
@@ -355,6 +388,7 @@ export async function atender(usuario, c, pedido) {
     case 'cancelar': return cancelar(usuario, c, pedido.que);
     case 'agendar': return agendar(usuario, pedido);
     case 'desde_lista': return proponerDesdeLista(c, pedido.texto || '');
+    case 'lista_org': return proponerLista(c, pedido);
     case 'agendar_falta': return '¿Qué tarea? Decime, por ejemplo: "generame una tarea para llamar a Juan el viernes a las 10" o "tarea: pagar el monotributo".';
     default: return '';
   }
@@ -476,6 +510,21 @@ async function proponerDesdeLista(c, texto = '') {
     `Saqué las repetidas. ¿Las creo? Respondé **"sí"** o **"no"**.${org ? ' Si las querés en tu agenda personal, decime **"en mi agenda"**.' : ' Si son de un cliente, decime **"en las tareas de …"** con su nombre.'}`].join('\n');
 }
 
+/** La lista vino en el mismo mensaje: se propone entera (todas, no un resumen) y se crea con tu OK. */
+async function proponerLista(c, pedido) {
+  const previos = await db.plataforma.letiMensajes.list({ conversacionId: c._id, estado: 'listo' }, { sort: { createdAt: -1 }, limit: 6 });
+  const repartidas = fechasParaTareas(pedido.items.filter((x) => !x.fecha));
+  let k = 0;
+  const items = pedido.items.map((x) => (x.fecha ? { titulo: x.titulo, fecha: x.fecha } : repartidas[k++]));
+  const miAgenda = /\bmi\s+agenda\b|\bmi\s+calendario\b/.test(sinAcentos(pedido.pedido));
+  const org = miAgenda ? null : await clienteDeLaCharla(pedido.pedido, previos);
+  await db.plataforma.letiConversaciones.update(c._id, { pendienteAgenda: { items, cuando: new Date(), organizacionId: org ? String(org._id) : null, cliente: org?.nombre || '' } });
+  const destino = org ? `en las **Tareas de ${org.nombre}**` : 'en tu **Agenda**';
+  return [`Voy a crear **${items.length} tareas** ${destino}:`, '',
+    ...items.map((x, i) => `${i + 1}. ${x.titulo} · ${cuando(x.fecha, false)}`), '',
+    `¿Las creo? Respondé **"sí"** o **"no"**.${org ? '' : ' Si son de una organización, decime **"en …"** con su nombre.'}`].join('\n');
+}
+
 /** Respuesta a "¿las agendo?": "sí" las crea; "no" o cualquier otra cosa descarta la propuesta. Devuelve texto o null. */
 export async function responderPendienteAgenda(usuario, c, contenido) {
   const p = c?.pendienteAgenda;
@@ -497,9 +546,9 @@ export async function responderPendienteAgenda(usuario, c, contenido) {
   if (p.organizacionId && !aMiAgenda) {
     const r = db.org(p.organizacionId);
     for (const i of p.items) {
-      await r.tareas.create({ organizacionId: p.organizacionId, owner: usuario.id, creadaPor: usuario.id, titulo: String(i.titulo).slice(0, 150), descripcion: 'Creada por Leti desde el plan que armaron juntos.', fechaVencimiento: new Date(i.fecha), prioridad: 'media', estado: 'pendiente', contactoId: null, contactoNombre: '', oportunidadId: null, dependeDe: [] });
+      await r.tareas.create({ organizacionId: p.organizacionId, owner: usuario.id, creadaPor: usuario.id, titulo: String(i.titulo).slice(0, 150), descripcion: 'Creada por Leti (lista confirmada en la charla).', fechaVencimiento: new Date(i.fecha), prioridad: 'media', estado: 'pendiente', contactoId: null, contactoNombre: '', oportunidadId: null, dependeDe: [] });
     }
-    return `Listo: creé ${p.items.length} tareas en ${p.cliente}. Las ves entrando a ${p.cliente} → Tareas ("Mis tareas"), ordenadas por vencimiento.`;
+    return `${p.items.length} tareas creadas en ${p.cliente}. Las ves entrando a ${p.cliente} → Tareas ("Mis tareas"), ordenadas por vencimiento.`;
   }
   let google = '';
   for (const i of p.items) {
@@ -507,6 +556,6 @@ export async function responderPendienteAgenda(usuario, c, contenido) {
     const g = await google_sincronizar(item);
     if (g === 'tarea' || g === 'evento') google = ' También están en tus tareas de Google.';
   }
-  return `Listo: agendé ${p.items.length} tareas.${google} Las ves en Agenda; preguntame "¿qué tengo esta semana?".`;
+  return `${p.items.length} tareas creadas en tu agenda.${google} Las ves en Agenda; preguntame "¿qué tengo esta semana?".`;
 }
 const google_sincronizar = (item) => google.sincronizar(item, 'crear', { esTarea: true }).catch(() => null);

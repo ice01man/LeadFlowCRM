@@ -868,3 +868,10 @@ tr.editando input, tr.editando select { margin: 0; width: 100%; min-width: 0; }
 .oculto-archivo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .leti-subidas { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .9rem; }
 .leti-subidas li { margin: .2rem 0; }
+
+/* Plataforma: editar una organización en su fila */
+.acciones-fila { display: flex; gap: .4rem; justify-content: flex-end; flex-wrap: wrap; }
+.acciones-fila button { margin-top: 0; }
+.fila-edicion td { vertical-align: top; }
+.fila-edicion input[type="text"] { margin-bottom: .4rem; }
+.fila-edicion label.check { display: flex; gap: .4rem; align-items: center; font-weight: normal; }

@@ -22,7 +22,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.16.5';
+const VERSION = '1.17.0';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -321,7 +321,13 @@ async function textoDeDocumento(archivo) {
   return JSON.stringify({ archivo, paginas: r.paginas, texto: r.texto.slice(0, 150000) });
 }
 
-async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '' }, { alEscribir = null } = {}) {
+async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, formato, biblioteca: modoBiblio = 'no', pregunta = '', documento = '', modelo = '', materiasPrivadas = ['Del chat'], archivosPermitidos = [] }, { alEscribir = null } = {}) {
+  // Los documentos de clientes (lo adjuntado en las charlas, "Del chat") no se mezclan: solo el de esta charla
+  // y los que LeadFlow dice que son del cliente del que se habla. El resto de la biblioteca, sí.
+  const privadas = new Set(Array.isArray(materiasPrivadas) ? materiasPrivadas : []);
+  const permitidos = new Set([...(Array.isArray(archivosPermitidos) ? archivosPermitidos : []), ...(documento ? [documento] : [])]);
+  privadas.delete(modoBiblio); // si eligió esa carpeta a propósito, vale
+  const sePuede = (x) => !privadas.has(x.materia) || permitidos.has(x.archivo);
   const fijo = sistema || '';
   // Lo que cambia en cada mensaje (hora, datos, fragmentos, apuntes) va pegado al último mensaje, no al sistema:
   // así el principio de la charla es igual al anterior y Ollama no lo vuelve a leer.
@@ -331,7 +337,7 @@ async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, form
   if (!formato && (modoBiblio !== 'no' || documento) && pregunta) {
     // 1) Lo que ya estudió: sus apuntes (resúmenes y conceptos que escribió al leer). Es lo primero y, casi siempre, lo único.
     let restante = 1000;
-    const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 3 })
+    const apuntes = estudio.buscarApuntes(pregunta, { archivo: documento || null, maximo: 6 }).filter(sePuede).slice(0, 3)
       .map((a) => ({ ...a, texto: a.texto.length > 450 ? `${a.texto.slice(0, 450).replace(/\s+\S*$/, '')}…` : a.texto }))
       .filter((a) => { if (restante <= 0) return false; restante -= a.texto.length; return true; });
     if (apuntes.length) {
@@ -351,7 +357,7 @@ async function responderLeti({ sistema, contexto = '', mensajes, maxTokens, form
         encontrados = biblioteca.buscar(pregunta, null, { proporcion: 0.6 }).filter((f) => !estudio.estudiado(f.archivo));
       }
     } catch (e) { log(`Biblioteca: no se pudo buscar: ${e.message}`); }
-    encontrados = encontrados.slice(0, documento ? 3 : 2).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
+    encontrados = encontrados.filter(sePuede).slice(0, documento ? 3 : 2).map((f) => ({ ...f, texto: f.texto.length > 900 ? `${f.texto.slice(0, 900).replace(/\s+\S*$/, '')}…` : f.texto }));
     if (encontrados.length) {
       instrucciones += `\n\nFragmentos de documentos (usalos si sirven; cuando uses uno, citá la fuente entre corchetes así: [archivo, p. N]; si no alcanzan, decilo):\n${
         encontrados.map((f, i) => `[${i + 1}] ${f.archivo}, p. ${f.pagina} (${f.materia}):\n${f.texto}`).join('\n\n')}`;
