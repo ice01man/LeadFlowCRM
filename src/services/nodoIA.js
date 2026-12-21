@@ -298,7 +298,10 @@ export async function avance(id, { texto, parcial } = {}, ahora = new Date()) {
  * hay un mensaje. Es también un latido (Leti funciona a toda hora, sin el horario de los agentes).
  */
 /** Ajustes que la PC aplica sola (se eligen en LeadFlow → Agente IA). */
-const configPC = (n) => ({ estudioHorario: n?.leti?.estudioHorario || null });
+// Horario del CRM de clientes: por defecto de 7 a 20 todos los días; false = no despertarlo
+export const CRM_HORARIO_DEFECTO = Object.freeze({ desde: 7, hasta: 20, dias: [0, 1, 2, 3, 4, 5, 6] });
+export const crmHorarioDe = (n) => (n?.leti?.crmHorario === false ? null : n?.leti?.crmHorario || CRM_HORARIO_DEFECTO);
+const configPC = (n) => ({ estudioHorario: n?.leti?.estudioHorario || null, crmHorario: crmHorarioDe(n) });
 
 export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}) {
   const ahora = () => new Date();
@@ -308,9 +311,15 @@ export async function escuchar(nodo, info, { esperaMs = ESPERA_ESCUCHA_MS } = {}
   let trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());
   if (trabajos.length || esperaMs <= 0) return { trabajos, config: configPC(nodo) };
   await new Promise((listo) => {
-    const fin = () => { clearTimeout(reloj); avisos.off('trabajo', alAviso); listo(); };
+    const fin = () => { clearTimeout(reloj); clearInterval(mirar); avisos.off('trabajo', alAviso); listo(); };
     const alAviso = (tipo) => { if (TIPOS_ESCUCHA.includes(tipo)) fin(); };
     const reloj = setTimeout(fin, esperaMs);
+    // Con dos copias de LeadFlow (la PC y Render) usando la misma base, un pedido hecho en la otra copia
+    // no avisa por memoria: se mira la base cada 4 s para no esperar la consulta entera.
+    const mirar = setInterval(async () => {
+      const hay = await db.plataforma.trabajosIA.list({ ...filtro, estado: 'pendiente' }, { limit: 1 }).catch(() => []);
+      if (hay.length) fin();
+    }, 4000);
     avisos.on('trabajo', alAviso);
   });
   trabajos = await tomarTrabajos(filtro, RESERVA_LETI_MINUTOS, ahora());

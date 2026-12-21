@@ -34,6 +34,8 @@ export const JWT_EXPIRA = env.JWT_EXPIRA || '8h';
 export const MONGODB_URI = env.MONGODB_URI || '';
 export const MONGODB_DB = env.MONGODB_DB || 'leadflow';
 export const PORT = Number(env.PORT) || 3000;
+// En la PC de Leti se escucha solo en 127.0.0.1: entra únicamente por el túnel de Cloudflare, no desde la red de la casa.
+export const HOST = env.HOST || undefined;
 export const CORS_ORIGIN = (env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 if (MODO === 'mongo' && !MONGODB_URI) {

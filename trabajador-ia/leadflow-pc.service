@@ -1,0 +1,24 @@
+# LeadFlow en la PC: la copia que usa Leti (leti.revoluxia.com.ar, por Cloudflare Tunnel).
+# Usa la misma base de MongoDB Atlas que el CRM de clientes en Render.
+# Instalación: sudo cp /opt/leadflow/trabajador-ia/leadflow-pc.service /etc/systemd/system/
+#              sudo systemctl daemon-reload && sudo systemctl enable --now leadflow-pc
+[Unit]
+Description=LeadFlow en la PC (Leti · Revoluxia)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pauleta
+WorkingDirectory=/opt/leadflow
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+ExecStart=/usr/bin/env node /opt/leadflow/server.js
+Restart=always
+RestartSec=10
+# Que nunca le quite memoria a Ollama
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target

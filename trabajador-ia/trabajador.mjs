@@ -22,7 +22,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.17.0';
+const VERSION = '1.18.0';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -45,6 +45,8 @@ const CONF = {
   clave: process.env.LEADFLOW_CLAVE || '',
   ollama: (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, ''),
   modelo: process.env.OLLAMA_MODELO || '',
+  // El CRM de los clientes (Render). Si está, la PC lo despierta en su horario y fuera de él lo deja dormir.
+  crm: (process.env.CRM_URL || '').replace(/\/+$/, ''),
 };
 const unaVez = process.argv.includes('--una-vez');
 // Biblioteca de Leti: PDF, TXT y MD por materia en la carpeta compartida; índice SQLite junto al trabajador.
@@ -218,6 +220,29 @@ const iaEnCurso = new Set();
 /** ¿Por qué no estudia ahora? (vacío = puede) */
 // Horario de estudio (se elige en LeadFlow → Agente IA; llega con cada escucha). null = a toda hora.
 let horarioEstudio = null; // { desde: 0, hasta: 7 }
+let horarioCRM = { desde: 7, hasta: 20, dias: [0, 1, 2, 3, 4, 5, 6] }; // lo cambia Plataforma → Agente IA
+/** ¿El CRM de clientes tiene que estar despierto ahora? (hora y día de Argentina) */
+function enHorarioCRM(fecha = new Date()) {
+  if (!horarioCRM) return false;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', weekday: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).formatToParts(fecha).map((x) => [x.type, x.value]));
+  const dia = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  const h = Number(p.hour);
+  return horarioCRM.dias.includes(dia) && h >= horarioCRM.desde && h < horarioCRM.hasta;
+}
+let crmDespierto = null;
+/** Cada 10 minutos, en el horario del CRM, le pide /api/salud a Render para que no se duerma (Render duerme a los 15 min). */
+async function despertarCRM() {
+  if (!CONF.crm || CONF.crm === CONF.leadflow) return;
+  const toca = enHorarioCRM();
+  if (toca) {
+    const ok = await fetch(`${CONF.crm}/api/salud`, { signal: AbortSignal.timeout(120e3) }).then((r) => r.ok).catch(() => false);
+    if (crmDespierto !== ok) log(ok ? `CRM de clientes despierto (${CONF.crm}).` : `CRM de clientes: no respondió (${CONF.crm}).`);
+    crmDespierto = ok;
+  } else if (crmDespierto !== false) {
+    log('CRM de clientes: fuera de horario, lo dejo dormir.');
+    crmDespierto = false;
+  }
+}
 function enHorarioDeEstudio(fecha = new Date()) {
   if (!horarioEstudio) return true;
   const h = Number(new Intl.DateTimeFormat('es-AR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(fecha));
@@ -606,6 +631,15 @@ async function ciclo() {
 async function escucha() {
   const ollama = await ollamaListo();
   const r = await leadflow('/escuchar', { info: info(ollama) }, { timeout: 90e3 });
+  if (r.config && 'crmHorario' in r.config) {
+    const c = r.config.crmHorario;
+    const nuevo = c && Number.isInteger(c.desde) && Number.isInteger(c.hasta) && Array.isArray(c.dias) ? { desde: c.desde, hasta: c.hasta, dias: c.dias } : null;
+    if (JSON.stringify(nuevo) !== JSON.stringify(horarioCRM)) {
+      horarioCRM = nuevo;
+      if (CONF.crm) log(horarioCRM ? `CRM de clientes: despierto de ${horarioCRM.desde} a ${horarioCRM.hasta} h.` : 'CRM de clientes: sin horario, no lo despierto.');
+      despertarCRM().catch(() => {});
+    }
+  }
   if (r.config && 'estudioHorario' in r.config) {
     const nuevo = r.config.estudioHorario;
     const antes = JSON.stringify(horarioEstudio);
@@ -704,6 +738,11 @@ const revisarBiblioteca = () => {
 };
 setTimeout(revisarBiblioteca, 15e3);
 setInterval(revisarBiblioteca, 10 * 60e3);
+if (CONF.crm && CONF.crm !== CONF.leadflow) {
+  log(`CRM de clientes: ${CONF.crm} (lo despierto en su horario).`);
+  despertarCRM().catch(() => {});
+  setInterval(() => { despertarCRM().catch(() => {}); }, 10 * 60e3);
+}
 // Google Calendar: tus próximos eventos se leen al arrancar y cada 10 minutos (para "¿qué tengo mañana?").
 if (google.conectado()) {
   log(`Google Calendar: conectado${google.estado().cuenta ? ` con ${google.estado().cuenta}` : ''}.`);

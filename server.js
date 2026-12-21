@@ -1,5 +1,5 @@
 // Punto de entrada: valida el entorno, conecta la base y levanta el servidor.
-import { PORT, MODO } from './src/config/env.js';
+import { PORT, HOST, MODO } from './src/config/env.js';
 import { iniciarStore } from './src/store/index.js';
 import { crearSuperadminLocal } from './src/store/local.js';
 import { sembrarVerticales } from './src/services/verticales.js';
@@ -16,4 +16,4 @@ if (MODO === 'memoria') {
   if (local) console.log(`Superadmin local de esta sesión: ${local.email}  ·  contraseña: ${local.password}`);
 }
 
-crearApp().listen(PORT, () => console.log(`${MARCA.firma} escuchando en http://localhost:${PORT} (persistencia: ${MODO})`));
+crearApp().listen(PORT, HOST, () => console.log(`${MARCA.firma} escuchando en http://${HOST || 'localhost'}:${PORT} (persistencia: ${MODO})`));

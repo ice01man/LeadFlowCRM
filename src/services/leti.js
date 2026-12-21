@@ -386,6 +386,7 @@ export async function estado(usuario) {
     modelos: n?.info?.modelos || [],
     modeloChat: n?.leti?.modeloChat || '',
     estudioHorario: n?.leti?.estudioHorario || null,
+    crmHorario: nodo.crmHorarioDe(n),
     instrucciones: n?.leti?.instrucciones || '',
     biblioteca: n?.info?.biblioteca || null,
     estudio: n?.info?.estudio || null,
@@ -767,8 +768,21 @@ export async function configurar(body = {}) {
       cambios.estudioHorario = { desde, hasta };
     }
   }
+  // Horario del CRM de clientes (Render): la PC lo mantiene despierto { desde, hasta, dias: [0-6] }; null = no lo despierta
+  if (body.crmHorario !== undefined) {
+    const h = body.crmHorario;
+    if (h === null || h === '' || h === false) cambios.crmHorario = false;
+    else {
+      const desde = Number(h?.desde); const hasta = Number(h?.hasta);
+      const dias = [...new Set((Array.isArray(h?.dias) ? h.dias : []).map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+      if (![desde, hasta].every((x) => Number.isInteger(x) && x >= 0 && x <= 23) || desde >= hasta) throw badRequest('Elegí un horario del CRM válido: de 0 a 23 h, y el inicio antes que el fin.');
+      if (!dias.length) throw badRequest('Elegí al menos un día para el CRM.');
+      cambios.crmHorario = { desde, hasta, dias };
+    }
+  }
   await db.plataforma.nodosIA.update(n._id, { leti: { ...(n.leti || {}), ...cambios } });
-  return { instrucciones: cambios.instrucciones ?? n.leti?.instrucciones ?? '', modeloChat: cambios.modeloChat ?? n.leti?.modeloChat ?? '', estudioHorario: cambios.estudioHorario !== undefined ? cambios.estudioHorario : n.leti?.estudioHorario || null };
+  const despues = { leti: { ...(n.leti || {}), ...cambios } };
+  return { instrucciones: despues.leti.instrucciones ?? '', modeloChat: despues.leti.modeloChat ?? '', estudioHorario: despues.leti.estudioHorario || null, crmHorario: nodo.crmHorarioDe(despues) };
 }
 
 

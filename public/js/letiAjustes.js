@@ -111,6 +111,31 @@ export async function panelLeti(contenedor) {
     el('span', { class: 'suave' }, 'Estudia de '), desdeSel, el('span', { class: 'suave' }, ' a '), hastaSel,
     el('label', { class: 'suave chico-texto', for: 'leti-estudio-siempre' }, todoElDia, ' a toda hora'));
 
+  // ---------- Horario del CRM de clientes (Render): la PC lo despierta en ese horario ----------
+  const ch = estado.crmHorario; // null = la PC no lo despierta
+  const DIAS = [[1, 'L'], [2, 'M'], [3, 'X'], [4, 'J'], [5, 'V'], [6, 'S'], [0, 'D']];
+  const crmDesde = el('select', { 'aria-label': 'CRM despierto desde' }, horas.map((h) => el('option', { value: String(h), selected: (ch?.desde ?? 7) === h }, `${String(h).padStart(2, '0')}:00`)));
+  const crmHasta = el('select', { 'aria-label': 'CRM despierto hasta' }, horas.map((h) => el('option', { value: String(h), selected: (ch?.hasta ?? 20) === h }, `${String(h).padStart(2, '0')}:00`)));
+  const crmDias = DIAS.map(([d, letra]) => {
+    const c = el('input', { type: 'checkbox', value: String(d), id: `crm-dia-${d}`, checked: ch ? ch.dias.includes(d) : true });
+    return { c, label: el('label', { class: 'leti-dia', for: `crm-dia-${d}`, title: ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][d] }, c, letra) };
+  });
+  const crmApagado = el('input', { type: 'checkbox', id: 'crm-no-despertar', checked: !ch });
+  const habilitarCRM = () => { for (const x of [crmDesde, crmHasta, ...crmDias.map((d) => d.c)]) x.disabled = crmApagado.checked; };
+  const guardarCRM = () => conBoton(crmApagado, async () => {
+    habilitarCRM();
+    const elegido = crmApagado.checked ? null : { desde: Number(crmDesde.value), hasta: Number(crmHasta.value), dias: crmDias.filter((d) => d.c.checked).map((d) => Number(d.c.value)) };
+    await api('PUT', '/plataforma/leti', { crmHorario: elegido });
+    aviso(elegido ? `El CRM de clientes va a estar despierto de ${crmDesde.selectedOptions[0].textContent} a ${crmHasta.selectedOptions[0].textContent}.` : 'La PC ya no despierta el CRM de clientes: Render lo duerme cuando no se usa.');
+  });
+  habilitarCRM();
+  for (const x of [crmDesde, crmHasta, crmApagado, ...crmDias.map((d) => d.c)]) x.addEventListener('change', guardarCRM);
+  const horarioCRM = el('div', {},
+    el('div', { class: 'leti-horario' }, el('span', { class: 'suave' }, 'Despierto de '), crmDesde, el('span', { class: 'suave' }, ' a '), crmHasta),
+    el('div', { class: 'leti-dias' }, crmDias.map((d) => d.label),
+      el('label', { class: 'suave chico-texto', for: 'crm-no-despertar' }, crmApagado, ' no despertarlo')),
+    el('p', { class: 'suave chico-texto' }, 'La PC le pide una señal cada 10 minutos en ese horario. Fuera de él, Render lo duerme y el primer acceso tarda cerca de un minuto en despertar.'));
+
   // ---------- Voz (en este dispositivo) ----------
   let leerSolo = false;
   try { leerSolo = localStorage.getItem('leti-leer') === '1'; } catch { /* sin almacenamiento */ }
@@ -140,6 +165,7 @@ export async function panelLeti(contenedor) {
     modelos.length ? selectorModelo : null,
     modelos.length ? el('p', { class: 'suave chico-texto' }, [estado.modelo, ...modelos.filter((m) => m !== estado.modelo)].map(pistaModelo).filter(Boolean).join(' ')) : null,
     el('label', {}, 'Horario de estudio de la biblioteca'), horario,
+    el('label', {}, 'Horario del CRM de clientes (Render)'), horarioCRM,
     el('label', { for: 'leti-subir-carpeta' }, 'Subir documentos para que Leti los estudie'),
     el('div', { class: 'leti-subir' }, carpeta, nueva),
     el('div', { class: 'leti-subir' }, archivos, elegir, elegidosTexto, subir),
