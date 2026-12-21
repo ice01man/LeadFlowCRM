@@ -68,7 +68,7 @@ export function interpretar(textoOriginal = '') {
 
 // ---------- Contexto del cliente (todo lo que Qwen puede leer) ----------
 
-async function rubroDe(org) {
+export async function rubroDe(org) {
   const v = org.verticalCodigo ? await db.plataforma.verticales.findOne({ codigo: org.verticalCodigo }).catch(() => null) : null;
   return v?.nombre || org.verticalCodigo || '';
 }
@@ -183,8 +183,8 @@ export async function atender(usuario, c, pedido) {
   const rubro = await rubroDe(org);
 
   if (pedido.tipo === 'minuta') {
-    await agregarBitacora(ctxDe(usuario, org), { tipo: 'reunion', texto: pedido.texto });
-    return { texto: `Guardé la minuta en la bitácora de **${org.nombre}**. La leo en segundo plano y saco lo que sirva para las próximas propuestas y el seguimiento.` };
+    await agregarBitacora({ ...ctxDe(usuario, org), conversacionId: String(c._id) }, { tipo: 'reunion', texto: pedido.texto });
+    return { texto: `Guardé la minuta en la bitácora de **${org.nombre}**. La leo en segundo plano: saco los compromisos para el seguimiento y lo que sirva para las próximas propuestas. Te aviso acá.` };
   }
 
   if (pedido.tipo === 'estado') {

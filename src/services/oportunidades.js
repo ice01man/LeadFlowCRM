@@ -118,6 +118,11 @@ export async function moverEtapa(ctx, id, { etapa } = {}) {
   });
 }
 
+// Quien quiera enterarse de los cierres (Leti aprende de lo ganado y lo perdido)
+const oyentesCierre = [];
+export const alCerrar = (fn) => oyentesCierre.push(fn);
+function avisarCierre(e) { for (const fn of oyentesCierre) Promise.resolve().then(() => fn(e)).catch(() => null); }
+
 /** Cierra como ganada o perdida. Ganada: el contacto pasa a cliente. Perdida: hay que decir el motivo. */
 export async function cerrar(ctx, id, { resultado, motivo } = {}) {
   if (!puedeEscribir(ctx.usuario)) throw prohibido();
@@ -127,6 +132,7 @@ export async function cerrar(ctx, id, { resultado, motivo } = {}) {
   const patch = { estado: resultado, fechaCierre: new Date(), probabilidad: resultado === 'ganada' ? 100 : 0, historialEtapas: [...(o.historialEtapas || []), { etapa: `_${resultado}`, fecha: new Date(), usuarioId: ctx.usuario.id }] };
   if (resultado === 'perdida') patch.motivoPerdida = texto(motivo, 'El motivo de la pérdida', { max: 300 });
   const r = await ctx.db.oportunidades.update(o._id, patch);
+  avisarCierre({ organizacionId: ctx.usuario.organizacionId, oportunidad: r, db: ctx.db });
   if (resultado === 'ganada') {
     const c = await ctx.db.contactos.get(o.contactoId);
     if (c && !['cliente', 'fidelizado'].includes(c.lifecycleStage)) await ctx.db.contactos.update(c._id, { lifecycleStage: 'cliente' });

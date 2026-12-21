@@ -15,6 +15,8 @@ import * as letiCRM from './letiCRM.js';
 import * as letiPC from './letiPC.js';
 import * as diagnostico from './letiDiagnostico.js';
 import * as letiPropuestas from './letiPropuestas.js';
+import * as seguimiento from './letiSeguimiento.js';
+import * as recetas from './letiRecetas.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -106,6 +108,7 @@ async function mensajeFallido(trabajo, error) {
 }
 
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
+  if (trabajo.ref?.temas) return seguimiento.resultado(trabajo, respuesta);
   if (trabajo.ref?.propuesta || trabajo.ref?.aprendizaje || trabajo.ref?.reglas) return letiPropuestas.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
   if (!id) return;
@@ -213,7 +216,38 @@ function musicaReciente(mensajes) {
  * Decide qué hacer con un mensaje: recuerdos, música (exacta, aprendida o interpretada por la IA)
  * o una respuesta normal de Leti (con la biblioteca, si corresponde).
  */
-async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } = {}) {
+async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto', enReceta = false } = {}) {
+  // Recetas: "cuando te diga X, hacé: …" (enseñar), "mis recetas", "olvidate la receta X", y X (ejecutarla)
+  if (!enReceta) {
+    const pedidoReceta = recetas.interpretar(contenido);
+    if (pedidoReceta) {
+      const texto = await recetas.atender(usuario.id, pedidoReceta);
+      await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'receta' });
+      return;
+    }
+    const receta = await recetas.buscar(usuario.id, contenido);
+    if (receta) {
+      await recetas.usada(receta);
+      await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: `▶️ **${receta.nombre}** (${receta.pasos.length} paso${receta.pasos.length === 1 ? '' : 's'})`, estado: 'listo', accion: 'receta' });
+      for (const paso of receta.pasos) {
+        try {
+          await enrutar(usuario, c, paso, mensajes, { biblioteca, enReceta: true });
+        } catch (e) {
+          await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: `No pude hacer "${paso}": ${e.message}`, estado: 'listo', accion: 'receta' });
+        }
+      }
+      return;
+    }
+  }
+  // Seguimiento: "¿qué temas tengo abiertos con X?", "cerrá el tema 2", "ordená mi semana",
+  // "¿a qué leads le dedico tiempo?", "¿qué se está enfriando?"
+  const pedidoSeg = seguimiento.interpretar(contenido);
+  if (pedidoSeg) {
+    let texto;
+    try { texto = await seguimiento.atender(usuario, c, pedidoSeg); } catch (e) { texto = `No pude hacerlo: ${e.message}`; }
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'seguimiento' });
+    return;
+  }
   // "anotá … el jueves a las 10" es agenda (tiene día u hora); "acordate que …" sin fecha es un recuerdo.
   const pedidoAgenda = letiCRM.interpretar(contenido);
   const pedidoRecuerdo = pedidoAgenda?.tipo === 'agendar' && pedidoAgenda.fecha ? null : recuerdos.interpretarRecuerdo(contenido);
@@ -318,7 +352,8 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
     const clientes = await leadflow.datosConsultor();
     const nombre = (usuario.nombre || '').split(/\s+/)[0];
     const agendaHoy = pedidoLF.tipo === 'dia' ? await letiCRM.lineasHoy(usuario) : [];
-    const texto = pedidoLF.tipo === 'dia' ? leadflow.textoDia(nombre, clientes, new Date(), agendaHoy)
+    const avisosHoy = pedidoLF.tipo === 'dia' ? await seguimiento.bloqueAvisos(usuario).catch(() => '') : '';
+    const texto = pedidoLF.tipo === 'dia' ? [leadflow.textoDia(nombre, clientes, new Date(), agendaHoy), avisosHoy].filter(Boolean).join('\n\n')
       : pedidoLF.tipo === 'cobros' ? leadflow.textoCobros(clientes)
         : (() => { const cl = clientes.find((x) => x.nombre === pedidoLF.cliente); return cl ? leadflow.textoCliente(cl) : `${pedidoLF.cliente} no está activo en LeadFlow.`; })();
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'leadflow' });
@@ -519,7 +554,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = saludoRapido(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+  const sinPC = saludoRapido(contenido) || recetas.interpretar(contenido) || seguimiento.interpretar(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
     || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
@@ -533,6 +568,9 @@ export async function enviar(usuario, body = {}) {
   if (anteriores.some((m) => m.estado === 'pendiente' && m.accion !== 'pc')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
   const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
   await enrutar(usuario, c, contenido, [...anteriores, propio], { biblioteca: body.biblioteca });
+  // Una vez por día, Leti avisa por su cuenta lo que se está enfriando (si ya lo pediste, no lo repite)
+  const yaMostrados = ['avisos', 'semana'].includes(seguimiento.interpretar(contenido)?.tipo) || leadflow.interpretar(contenido, nombres)?.tipo === 'dia';
+  await seguimiento.avisoDelDia(usuario, c, { yaMostrados }).catch(() => null);
   await db.plataforma.letiConversaciones.update(c._id, { ultimaActividad: new Date() });
   return conversacion(usuario, c._id);
 }

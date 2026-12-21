@@ -231,7 +231,7 @@ export async function agregarBitacora(ctx, datos = {}) {
     tipo, texto: texto(datos.texto, 'El texto', { max: 5000 }),
     fecha: fechaOpcional(datos.fecha, 'La fecha') || new Date(), autorId: ctx.usuario.id, autorNombre: ctx.usuario.nombre,
   });
-  avisar({ tipo: 'bitacora', organizacionId: ctx.usuario.organizacionId, entrada });
+  avisar({ tipo: 'bitacora', organizacionId: ctx.usuario.organizacionId, entrada, conversacionId: ctx.conversacionId || null });
   return entrada;
 }
 
