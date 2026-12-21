@@ -5,7 +5,7 @@
 // cuándo usar una herramienta, y acá conviene que sea predecible.
 
 export const TIPO_ACCION = 'pc_accion';
-export const ACCIONES = ['poner', 'abrir', 'pausa', 'seguir', 'siguiente', 'anterior', 'volumen', 'cerrar'];
+export const ACCIONES = ['poner', 'abrir', 'pausa', 'seguir', 'siguiente', 'anterior', 'volumen', 'cerrar', 'sonando'];
 const URL_YTM = 'https://music.youtube.com';
 
 const sinAcentos = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -58,6 +58,8 @@ function interpretarSinVolumen(t, original) {
   if (/^(?:pausa|pausala|pausar|pausa(?:r)?\s+(?:la\s+musica|el\s+tema)|para(?:r)?\s+(?:la\s+musica|el\s+tema|un\s+poco)|frena(?:r)?\s+(?:la\s+musica|el\s+tema)|detene(?:r)?(?:\s+la\s+musica)?|stop)$/.test(t)) return { accion: 'pausa' };
   if (/^(?:segui|sigue|seguila|seguir|reanuda|reanudala|reanudar|dale\s+play|play|reproduci|reproducir|reproducila|volve\s+a\s+poner(?:la)?|continua|continuar)(?:\s+(?:la\s+musica|el\s+tema))?$/.test(t)) return { accion: 'seguir' };
   if (/^(?:siguiente|el\s+siguiente|otro\s+tema|otra\s+cancion|saltea|salteala|saltear|salta|saltar|pasa(?:r)?(?:\s+al\s+siguiente|\s+de\s+tema|\s+el\s+tema)?|proximo\s+tema|proxima)$/.test(t)) return { accion: 'siguiente' };
+  // "¿qué está sonando?", "¿qué tema es este?", "¿cómo se llama esta canción?", "¿quién canta?": lo dice la PC al instante
+  if (/^(?:que\s+(?:esta\s+sonando|suena|tema\s+es(?:\s+(?:este|esto))?|cancion\s+es(?:\s+(?:esta|esto))?|es\s+(?:este\s+tema|esta\s+cancion|lo\s+que\s+suena)|estoy\s+escuchando|estamos\s+escuchando)|como\s+se\s+llama\s+(?:este\s+tema|esta\s+cancion|el\s+tema|la\s+cancion|lo\s+que\s+suena)|quien\s+canta(?:\s+(?:esto|este\s+tema|esta\s+cancion))?|de\s+quien\s+es\s+(?:este\s+tema|esta\s+cancion)|que\s+esta\s+pasando\s+(?:de\s+musica|en\s+la\s+pc))$/.test(t)) return { accion: 'sonando' };
   if (/^(?:anterior|el\s+anterior|tema\s+anterior|volve(?:r)?\s+al\s+anterior|la\s+anterior)$/.test(t)) return { accion: 'anterior' };
   if (/^(?:cerra|cierra|cerrar|apaga|apagar|corta|cortar|quita|quitar|saca|sacar)\s+(?:la\s+musica|youtube(?:\s+music)?|el\s+reproductor)$/.test(t)) return { accion: 'cerrar' };
   if (/^(?:abri|abre|abrime|abrir)\s+youtube(?:\s+music)?$/.test(t)) return { accion: 'abrir' };
@@ -157,7 +159,7 @@ export function validarIntencion(json, texto = '') {
 export async function buscar(consulta, { video = false } = {}) {
   const clave = process.env.YOUTUBE_API_KEY;
   if (!clave) {
-    const e = new Error('Falta configurar la clave de YouTube (YOUTUBE_API_KEY en Render).');
+    const e = new Error('Falta configurar la clave de YouTube (YOUTUBE_API_KEY en la configuración de LeadFlow: el .env de la PC y Render).');
     e.sinClave = true;
     throw e;
   }

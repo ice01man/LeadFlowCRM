@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -220,6 +220,20 @@ async function reproductor(orden) {
   }
 }
 
+/** Qué suena ahora: título y artista del reproductor (MPRIS, vía playerctl), en el momento de la pregunta. */
+async function sonando() {
+  const jugador = `--player=${actual?.tipo === 'firefox' ? 'firefox' : 'chromium,chrome,helium,brave,vivaldi'}`;
+  const r = await correr('playerctl', [jugador, 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}']);
+  if (r.error) {
+    if (r.error.code === 'ENOENT') throw new Error('Falta playerctl en la PC (sudo apt install playerctl).');
+    return 'Ahora no está sonando música en la PC.';
+  }
+  const [estado, artista, titulo] = r.salida.split('\t').map((x) => (x || '').trim());
+  if (!titulo) return 'Hay algo abierto en el reproductor, pero no me dice qué tema es.';
+  const que = `«${titulo}»${artista ? ` de ${artista}` : ''}`;
+  return estado === 'Paused' ? `Está en pausa: ${que}.` : `Está sonando ${que}.`;
+}
+
 async function volumen(valor) {
   const v = String(valor);
   const arg = v.startsWith('+') ? `${v.slice(1)}%+` : v.startsWith('-') ? `${v.slice(1)}%-` : `${Math.max(0, Math.min(100, Number(v) || 0))}%`;
@@ -245,6 +259,7 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
     case 'siguiente': await reproductor('next'); return 'Paso al siguiente tema.';
     case 'anterior': await reproductor('previous'); return 'Vuelvo al tema anterior.';
     case 'volumen': { const v = await volumen(valor); return v === null ? 'Listo, cambié el volumen.' : `Volumen al ${v}%.`; }
+    case 'sonando': return sonando();
     case 'cerrar': return (await cerrarMusica()) ? 'Cerré YouTube Music en la PC.' : 'No había música abierta.';
     default: throw new Error(`Acción no permitida: ${accion}`);
   }
