@@ -14,6 +14,7 @@ import * as letiPlan from './letiPlan.js';
 import * as letiCRM from './letiCRM.js';
 import * as letiPC from './letiPC.js';
 import * as diagnostico from './letiDiagnostico.js';
+import * as letiPropuestas from './letiPropuestas.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -105,6 +106,7 @@ async function mensajeFallido(trabajo, error) {
 }
 
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
+  if (trabajo.ref?.propuesta || trabajo.ref?.aprendizaje || trabajo.ref?.reglas) return letiPropuestas.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
   if (!id) return;
   const m = await db.plataforma.letiMensajes.get(id);
@@ -231,6 +233,15 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto' } 
   const consultaPlan = letiPlan.interpretarConsulta(contenido);
   if (consultaPlan) {
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: await letiPlan.resumen(consultaPlan.cliente), estado: 'listo', accion: 'plan' });
+    return;
+  }
+  // Propuestas que aprenden: "armá los objetivos y el alcance para X", "la propuesta de X fue aceptada porque…",
+  // "minuta de reunión con X: …", "¿qué aprendiste de bodegas?"
+  const pedidoPropuesta = letiPropuestas.interpretar(contenido);
+  if (pedidoPropuesta) {
+    let r;
+    try { r = await letiPropuestas.atender(usuario, c, pedidoPropuesta); } catch (e) { r = { texto: `No pude hacerlo: ${e.message}` }; }
+    if (r?.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'propuesta' });
     return;
   }
   // "¿Qué versión de IA tenés?": con los datos reales, no lo que el modelo crea de sí mismo
@@ -508,7 +519,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = saludoRapido(contenido) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+  const sinPC = saludoRapido(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
     || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;

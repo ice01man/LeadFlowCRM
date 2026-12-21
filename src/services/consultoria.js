@@ -186,7 +186,9 @@ export async function cambiarEstado(ctx, { accion, conclusiones } = {}) {
     patch.conclusiones = textoOpcional(conclusiones, 'Las conclusiones', 5000);
   }
   if (accion === 'reabrir') { patch.metricasCierre = null; patch.finalizadoEn = null; }
-  return ctx.db.planes.update(plan._id, patch);
+  const actualizado = await ctx.db.planes.update(plan._id, patch);
+  if (accion === 'finalizar') avisar({ tipo: 'plan_cerrado', organizacionId: ctx.usuario.organizacionId, plan: actualizado });
+  return actualizado;
 }
 
 /** Marca una tarea del plan. El consultor, cualquiera; el admin del cliente, solo las que son responsabilidad del cliente. */
@@ -209,6 +211,11 @@ export async function marcarTarea(ctx, codigo, { estado } = {}) {
   return ctx.db.planes.update(plan._id, { fases });
 }
 
+// ---------- Avisos (para que Leti aprenda de lo que pasa con el cliente) ----------
+const oyentes = [];
+export const alCambio = (fn) => oyentes.push(fn);
+function avisar(evento) { for (const fn of oyentes) Promise.resolve().then(() => fn(evento)).catch(() => null); }
+
 // ---------- Bitácora (privada) ----------
 
 export async function listarBitacora(ctx) {
@@ -220,10 +227,12 @@ export async function agregarBitacora(ctx, datos = {}) {
   soloConsultor(ctx);
   const tipo = datos.tipo ?? 'nota';
   if (!TIPOS_BITACORA.includes(tipo)) throw badRequest(`Tipo inválido. Opciones: ${TIPOS_BITACORA.join(', ')}.`);
-  return ctx.db.bitacora.create({
+  const entrada = await ctx.db.bitacora.create({
     tipo, texto: texto(datos.texto, 'El texto', { max: 5000 }),
     fecha: fechaOpcional(datos.fecha, 'La fecha') || new Date(), autorId: ctx.usuario.id, autorNombre: ctx.usuario.nombre,
   });
+  avisar({ tipo: 'bitacora', organizacionId: ctx.usuario.organizacionId, entrada });
+  return entrada;
 }
 
 export async function borrarBitacora(ctx, id) {

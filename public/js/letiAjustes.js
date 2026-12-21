@@ -158,6 +158,47 @@ export async function panelLeti(contenedor) {
     selectorVoz.addEventListener('change', () => { elegirVoz(selectorVoz.value); leer('Hola, soy Leti. Así suena mi voz.'); });
   }
 
+  // ---------- Lo que Leti aprendió (reglas, casos y propuestas) ----------
+  const zonaAprendido = el('div', { class: 'leti-aprendido-lista' });
+  const ESTADOS_PROP = ['borrador', 'enviada', 'ajustada', 'aceptada', 'rechazada'];
+  async function dibujarAprendido() {
+    const a = await api('GET', '/plataforma/leti/aprendizajes').catch(() => null);
+    if (!a) { poner(vaciar(zonaAprendido), el('p', { class: 'suave' }, 'No se pudo cargar lo aprendido.')); return; }
+    const filaRegla = (r) => {
+      const texto = el('input', { type: 'text', value: r?.texto || '', maxlength: '300', 'aria-label': 'Regla', placeholder: 'Ej.: en bodegas, separar web y CRM en fases distintas' });
+      const rubro = el('input', { type: 'text', value: r?.rubro || '', maxlength: '60', 'aria-label': 'Rubro', placeholder: 'Rubro (vacío = todos)', class: 'leti-rubro' });
+      const guardarR = el('button', { type: 'button', class: 'chico' }, r ? 'Guardar' : 'Agregar');
+      guardarR.addEventListener('click', () => conBoton(guardarR, async () => {
+        await api(r ? 'PUT' : 'POST', r ? `/plataforma/leti/aprendizajes/${r._id}` : '/plataforma/leti/aprendizajes', { texto: texto.value, rubro: rubro.value });
+        aviso(r ? 'Regla guardada: Leti no la va a reemplazar sola.' : 'Regla agregada.');
+        await dibujarAprendido();
+      }));
+      const borrar = r ? el('button', { type: 'button', class: 'secundario chico' }, 'Borrar') : null;
+      borrar?.addEventListener('click', () => conBoton(borrar, async () => { await api('DELETE', `/plataforma/leti/aprendizajes/${r._id}`); await dibujarAprendido(); }));
+      return el('li', { class: 'leti-regla' }, texto, rubro, guardarR, borrar, r?.editada ? el('span', { class: 'suave chico-texto' }, 'corregida por vos') : null);
+    };
+    const selEstado = (p) => {
+      const s = el('select', { 'aria-label': `Estado de la propuesta a ${p.cliente}` }, ESTADOS_PROP.map((e) => el('option', { value: e, selected: e === p.estado }, e)));
+      s.addEventListener('change', () => conBoton(s, async () => { await api('POST', `/plataforma/leti/propuestas/${p._id}/estado`, { estado: s.value }); aviso(`Propuesta a ${p.cliente}: ${s.value}. Para que aprenda, contale a Leti por qué.`); }));
+      return s;
+    };
+    poner(vaciar(zonaAprendido),
+      el('h4', {}, 'Reglas'),
+      el('p', { class: 'suave chico-texto' }, 'Las arma Leti cada 3 casos nuevos de un rubro. Si corregís una, queda fija.'),
+      el('ul', { class: 'leti-reglas' }, a.reglas.map(filaRegla), filaRegla(null)),
+      el('h4', {}, 'Últimos casos'),
+      a.fichas.length ? el('ul', {}, a.fichas.slice(0, 10).map((f) => {
+        const borrar = el('button', { type: 'button', class: 'secundario chico' }, 'Borrar');
+        borrar.addEventListener('click', () => conBoton(borrar, async () => { await api('DELETE', `/plataforma/leti/aprendizajes/${f._id}`); await dibujarAprendido(); }));
+        return el('li', {}, el('strong', {}, `${f.cliente} · ${f.origen}`), el('span', { class: 'suave chico-texto' }, ` ${new Date(f.createdAt).toLocaleDateString('es-AR')}`),
+          el('ul', {}, f.lecciones.map((l) => el('li', {}, l))), borrar);
+      })) : el('p', { class: 'suave' }, 'Todavía no hay casos. Leti aprende de las minutas, de las propuestas (contale si la aceptaron o no, y por qué) y de los planes que cerrás.'),
+      el('h4', {}, 'Propuestas'),
+      a.propuestas.length ? el('ul', {}, a.propuestas.map((p) => el('li', {}, `${p.cliente} · `, selEstado(p), p.nota ? el('span', { class: 'suave chico-texto' }, ` ${p.nota}`) : null)))
+        : el('p', { class: 'suave' }, 'Pedile a Leti: "armá los objetivos y el alcance para <cliente>".'));
+  }
+  dibujarAprendido();
+
   poner(vaciar(contenedor),
     el('h3', {}, 'Leti'),
     el('label', { for: 'leti-biblioteca' }, 'Para responder, Leti busca en (en este dispositivo)'), selector,
@@ -171,6 +212,7 @@ export async function panelLeti(contenedor) {
     el('div', { class: 'leti-subir' }, archivos, elegir, elegidosTexto, subir),
     el('p', { class: 'suave chico-texto' }, 'Van directo a la biblioteca de la PC (SSD), a la carpeta que elijas; no pasan por una charla. Máximo 10 MB por archivo.'),
     listaSubidas,
+    el('h3', {}, 'Lo que Leti aprendió'), zonaAprendido,
     el('label', { for: 'leti-indicaciones' }, 'Personalidad: indicaciones que tiene en cuenta siempre'), indicaciones,
     el('div', { class: 'acciones' }, guardar),
     puedeHablar ? el('label', { class: 'leti-casilla' }, casilla, 'Leer las respuestas en voz alta en este dispositivo') : null,

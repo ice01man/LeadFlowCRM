@@ -93,6 +93,11 @@ export async function iniciarStore() {
     db.plataforma.letiConversaciones = repoMongo(LetiConversacion);
     db.plataforma.letiMensajes = repoMongo(LetiMensaje);
     db.plataforma.letiRecuerdos = repoMongo(LetiRecuerdo);
+    const LetiPropuesta = (await import('../models/LetiPropuesta.js')).default;
+    const LetiAprendizaje = (await import('../models/LetiAprendizaje.js')).default;
+    await Promise.all([LetiPropuesta.init(), LetiAprendizaje.init()]);
+    db.plataforma.letiPropuestas = repoMongo(LetiPropuesta);
+    db.plataforma.letiAprendizajes = repoMongo(LetiAprendizaje);
     const pc = await import('../models/LetiPC.js');
     await Promise.all([pc.PcTarea.init(), pc.PcPermiso.init(), pc.PcVigilancia.init()]);
     db.plataforma.pcVigilancias = repoMongo(pc.PcVigilancia);
@@ -121,6 +126,8 @@ export async function iniciarStore() {
     db.plataforma.pcPermisos = repoMemoria({ defaults: { explicacion: '' } });
     db.plataforma.pcVigilancias = repoMemoria({ defaults: { acciones: [], cadaMinutos: 60, activa: true, ultima: null, ultimoAviso: '', ultimoAvisoEn: null } });
     db.plataforma.letiRecuerdos = repoMemoria({ defaults: {} });
+    db.plataforma.letiPropuestas = repoMemoria({ defaults: { cliente: '', rubro: '', titulo: '', objetivos: [], alcance: [], fueraDeAlcance: [], entregables: [], riesgos: [], basadoEn: [], estado: 'borrador', historial: [], origen: 'leti' } });
+    db.plataforma.letiAprendizajes = repoMemoria({ defaults: { organizacionId: null, cliente: '', rubro: '', origen: '', refId: '', texto: '', lecciones: [], activa: true, editada: false } });
     db.plataforma.letiFrases = repoMemoria({ defaults: { ejemplo: '', pedido: {}, usos: 1, ultimoUso: null } });
     db.plataforma.finanzasMovimientos = repoMemoria({ defaults: { naturaleza: 'variable', categoria: 'Otros', moneda: 'ARS', origen: 'manual' } });
     db.plataforma.finanzasFijos = repoMemoria({ defaults: { categoria: 'Otros', moneda: 'ARS', activo: true } });

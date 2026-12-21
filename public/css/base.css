@@ -879,3 +879,11 @@ tr.editando input, tr.editando select { margin: 0; width: 100%; min-width: 0; }
 /* Agente IA: días del horario del CRM de clientes */
 .leti-dias { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; }
 .leti-dia { display: inline-flex; gap: .2rem; align-items: center; font-weight: normal; }
+
+/* Agente IA: lo que Leti aprendió */
+.leti-reglas { list-style: none; padding: 0; margin: .5rem 0; }
+.leti-regla { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+.leti-regla input[type="text"] { flex: 1 1 18rem; margin: 0; }
+.leti-regla input.leti-rubro { flex: 0 1 10rem; }
+.leti-regla button { margin-top: 0; }
+.leti-aprendido-lista ul ul { margin: .2rem 0 .4rem; }

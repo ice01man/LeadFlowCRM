@@ -10,6 +10,7 @@ import * as leti from '../services/leti.js';
 import * as letiCRM from '../services/letiCRM.js';
 import * as letiFondo from '../services/letiFondo.js';
 import * as letiPC from '../services/letiPC.js';
+import * as letiPropuestas from '../services/letiPropuestas.js';
 
 export const rutasIA = Router();
 
@@ -54,6 +55,11 @@ export function montarPanelIA(plataforma) {
   plataforma.put('/leti', async (req, res) => res.json(await leti.configurar(req.body || {})));
   plataforma.post('/leti/mensajes', async (req, res) => res.status(201).json(await leti.enviar(req.usuario, req.body || {})));
   plataforma.post('/leti/mensajes/:id/propuestas/:pid', async (req, res) => res.json(await leti.decidirPropuesta(req.usuario, req.params.id, req.params.pid, req.body || {})));
+  plataforma.get('/leti/aprendizajes', async (_req, res) => res.json(await letiPropuestas.listar()));
+  plataforma.post('/leti/aprendizajes', async (req, res) => res.status(201).json(await letiPropuestas.guardarRegla(null, req.body || {})));
+  plataforma.put('/leti/aprendizajes/:id', async (req, res) => res.json(await letiPropuestas.guardarRegla(req.params.id, req.body || {})));
+  plataforma.delete('/leti/aprendizajes/:id', async (req, res) => res.json(await letiPropuestas.borrarAprendizaje(req.params.id)));
+  plataforma.post('/leti/propuestas/:id/estado', async (req, res) => res.json(await letiPropuestas.cambiarEstadoPropuesta(req.params.id, req.body || {})));
   plataforma.get('/leti/biblioteca', async (_req, res) => res.json(await leti.subidasBiblioteca()));
   plataforma.post('/leti/biblioteca', async (req, res) => res.status(201).json(await leti.subirABiblioteca(req.usuario, req.body || {})));
   plataforma.post('/leti/archivo', async (req, res) => res.status(201).json(await leti.adjuntar(req.usuario, req.body || {})));
