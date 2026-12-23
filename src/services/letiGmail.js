@@ -5,7 +5,11 @@ import * as nodo from './nodoIA.js';
 import { externo, REGLA_EXTERNO, pareceInyeccion } from './letiExterno.js';
 
 const sinAcentos = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const fecha = (iso) => (iso ? new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(iso)) : '');
+const fecha = (iso) => (iso ? new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(iso)) : '');
+// Las vistas previas traen caracteres invisibles de relleno (los usan los mails de publicidad)
+const limpiarVista = (t) => String(t || '').replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u2028-\u202F\u205F-\u206F\u3164\uFEFF\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
+// Por defecto, la pestaña Principal: sin Promociones, Social, Notificaciones ni Foros
+const BANDEJA = 'in:inbox category:primary';
 const nombreDe = (de) => (/^\s*"?([^"<]+?)"?\s*</.exec(de)?.[1] || de).trim();
 const direccionDe = (de) => (/<([^>]+)>/.exec(de)?.[1] || de).trim();
 const MAIL = '(?:mails?|correos?|e-?mails?|gmail)';
@@ -32,6 +36,7 @@ export function interpretar(textoOriginal = '') {
   }
   if (t.length > 120) return null;
   if ((m = LEER.exec(t))) return { tipo: 'leer', n: Number(m[1]) };
+  if (new RegExp(`^(?:(?:mostrame\\s+)?todos\\s+los\\s+${MAIL}|${MAIL}\\s+(?:con|incluyendo|y)\\s+(?:las\\s+)?promociones|(?:las\\s+)?promociones)$`).test(t)) return { tipo: 'listar', de: '', todos: true };
   const tl = t.replace(/\s+(?:de\s+)?(?:hoy|esta\s+semana|ayer)$/, '');
   for (const re of LISTAR) {
     if ((m = re.exec(tl))) {
@@ -74,9 +79,9 @@ export async function atender(usuario, c, pedido) {
     return { texto: 'Todavía no tengo permiso para leer tu Gmail. En la PC corré, una sola vez:\n`cd /opt/leadflow-trabajador && node google.mjs autorizar`\ny aceptá con tu cuenta personal (Leti solo lee y deja borradores; nunca envía). Después reiniciá el trabajador.' };
   }
   if (pedido.tipo === 'listar') {
-    const consulta = pedido.de ? `${pedido.de} newer_than:60d` : 'in:inbox is:unread newer_than:7d';
+    const consulta = pedido.de ? `${pedido.de} newer_than:60d` : pedido.todos ? 'in:inbox is:unread newer_than:3d' : `${BANDEJA} is:unread newer_than:7d`;
     const msj = await mensajePendiente(c);
-    await encolarGmail({ accion: 'listar', consulta, max: 8 }, { etapa: 'listar', mensajeId: String(msj._id), conversacionId: String(c._id), de: pedido.de || '' });
+    await encolarGmail({ accion: 'listar', consulta, max: 8 }, { etapa: 'listar', mensajeId: String(msj._id), conversacionId: String(c._id), de: pedido.de || '', todos: Boolean(pedido.todos) });
     return null;
   }
   const item = await mailDeLista(c, pedido.n);
@@ -98,9 +103,10 @@ export async function resultado(t, respuesta) {
   if (r.etapa === 'listar') {
     const mails = j.mails || [];
     if (r.conversacionId) await db.plataforma.letiConversaciones.update(r.conversacionId, { lista: { tipo: 'mails', items: mails.map((m) => ({ id: m.id, hilo: m.hilo, titulo: m.asunto, de: m.de })) } });
-    if (!mails.length) return terminar(r.mensajeId, r.de ? `No encontré mails de "${r.de}" en los últimos 60 días.` : 'No tenés mails sin leer de los últimos 7 días. 🙌');
-    const lineas = mails.map((m, i) => `${i + 1}. ${m.noLeido ? '🔵 ' : ''}**${nombreDe(m.de)}**: ${m.asunto} · ${fecha(m.fecha)}${m.vista ? `\n   _${m.vista.slice(0, 120)}_` : ''}`);
-    return terminar(r.mensajeId, `${r.de ? `Mails de "${r.de}"` : 'Mails sin leer'}:\n${lineas.join('\n')}\n\nDecime "leé el mail 2" o "respondé el mail 2: que el jueves le mando la propuesta".`);
+    if (!mails.length) return terminar(r.mensajeId, r.de ? `No encontré mails de "${r.de}" en los últimos 60 días.` : r.todos ? 'No tenés mails sin leer de los últimos 3 días. 🙌' : 'No tenés mails sin leer en Principal (los últimos 7 días). 🙌 Las promociones las salteo; si las querés ver, decime "todos los mails".');
+    const lineas = mails.map((m, i) => { const v = limpiarVista(m.vista).slice(0, 110); return `${i + 1}. ${m.noLeido ? '🔵 ' : ''}**${nombreDe(m.de)}**: ${limpiarVista(m.asunto)} · ${fecha(m.fecha)}${v ? `\n   ${v}${limpiarVista(m.vista).length > 110 ? '…' : ''}` : ''}`; });
+    const titulo = r.de ? `Mails de "${r.de}"` : r.todos ? 'Todos los mails sin leer (incluye promociones)' : 'Mails sin leer en Principal';
+    return terminar(r.mensajeId, `${titulo}:\n${lineas.join('\n')}\n\nDecime "leé el mail 2" o "respondé el mail 2: que el jueves le mando la propuesta".`);
   }
   if (r.etapa === 'leer') {
     if (j.noExiste) return terminar(r.mensajeId, 'Ese mail ya no está (quizás lo borraste).');
