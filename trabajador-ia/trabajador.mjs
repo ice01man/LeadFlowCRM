@@ -22,7 +22,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.19.0';
+const VERSION = '1.19.1';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -729,7 +729,7 @@ if (os.uptime() < 20 * 60) {
   const prendida = new Date(Date.now() - os.uptime() * 1000);
   const hora = Number(new Intl.DateTimeFormat('es-AR', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(prendida));
   const a = actualizadoHace(30);
-  const hhmm = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }).format(prendida);
+  const hhmm = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(prendida); // 09:50 (sin "a. m.")
   avisar(hora >= 2 && hora < 5 && a
     ? `La PC se reinició sola a las ${hhmm} para terminar de instalar actualizaciones de Ubuntu (${a.total} paquetes${a.simples.length ? `, entre ellos ${a.simples.join(', ')}` : ''}). Ya estoy andando de nuevo.`
     : `La PC se prendió a las ${hhmm}. Ya estoy andando.`);

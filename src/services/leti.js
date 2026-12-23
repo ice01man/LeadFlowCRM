@@ -148,6 +148,8 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
     if (r?.texto) await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: r.texto, accion: 'plan' });
     else if (r?.pendiente) { await db.plataforma.letiMensajes.remove(id); return; } // el plan dejó su propio mensaje
     else await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo cargué: el modelo puede leer el documento y conversarlo, pero no escribe en el CRM. Lo que sí hago de verdad:\n- Si te muestro una lista de tareas por día, decime "pasalas a la agenda" y las creo en tu agenda o en las Tareas del cliente (con tu OK).\n- Para el plan de un cliente, decime "armá el plan de <cliente>": lo armo, te lo muestro y con tu OK lo cargo en el Plan y en las Tareas del cliente.' });
+  } else if (fingePC(respuesta)) {
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], fuentesVisibles: false, texto: 'No lo hice: en la PC actúo solo con pedidos claros y, para lo delicado, con tu OK. Probá así:\n- "reiniciá la pc" (te pido confirmación)\n- "actualizá la pc"\n- "limpiá la pc"\n- "ejecutá: <comando>"' });
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
@@ -586,8 +588,21 @@ async function pedirRespuesta(usuario, c, mensajes, { mensajeId = null, bibliote
   return db.plataforma.letiMensajes.update(respuesta._id, { trabajoId: String(trabajo._id) });
 }
 
+/** "reiniciá la pc por favor" → "reiniciá la pc": la cortesía del final no cambia el pedido (y los reconocedores la esperan sin eso). */
+export function sinCortesia(texto) {
+  let t = String(texto || '').trim();
+  if (t.length > 300) return t;
+  for (let i = 0; i < 3; i++) {
+    const x = t.replace(/[\s,;]*(?:por\s+fa(?:vor|vo)?|porfa|plis|pls|please|gracias|grax|muchas\s+gracias|si\s+pod[eé]s|cuando\s+puedas|dale)\s*[.!¡]*\s*$/i, '').trim();
+    if (x === t || !x) break;
+    t = x;
+  }
+  return t || String(texto || '').trim();
+}
+
 export async function enviar(usuario, body = {}) {
-  const contenido = validarTexto(body.texto, 'El mensaje', { max: MAX_CARACTERES_MENSAJE });
+  const original = validarTexto(body.texto, 'El mensaje', { max: MAX_CARACTERES_MENSAJE });
+  const contenido = sinCortesia(original);
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
@@ -597,13 +612,13 @@ export async function enviar(usuario, body = {}) {
   let c;
   if (body.conversacionId) c = await propia(usuario, body.conversacionId);
   else {
-    const titulo = contenido.replace(/\s+/g, ' ').slice(0, 60) + (contenido.length > 60 ? '…' : '');
+    const titulo = original.replace(/\s+/g, ' ').slice(0, 60) + (original.length > 60 ? '…' : '');
     c = await db.plataforma.letiConversaciones.create({ usuarioId: usuario.id, titulo, ultimaActividad: new Date() });
   }
   const anteriores = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: 1 }, limit: 400 });
   // Una tarea de la PC en curso (actualizar, medir…) no bloquea la charla: solo espera la respuesta del modelo.
   if (anteriores.some((m) => m.estado === 'pendiente' && m.accion !== 'pc')) throw badRequest('Leti todavía está respondiendo el mensaje anterior.');
-  const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: contenido, estado: 'listo' });
+  const propio = await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'usuario', texto: original, estado: 'listo' });
   await enrutar(usuario, c, contenido, [...anteriores, propio], { biblioteca: body.biblioteca });
   // Una vez por día, Leti avisa por su cuenta lo que se está enfriando (si ya lo pediste, no lo repite)
   const yaMostrados = ['avisos', 'semana'].includes(seguimiento.interpretar(contenido)?.tipo) || leadflow.interpretar(contenido, nombres)?.tipo === 'dia';
@@ -726,6 +741,11 @@ export function fingeCarga(texto) {
   const t = String(texto || '').slice(0, 400).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /\b(?:cargo|cargue|voy\s+a\s+cargar|te\s+lo\s+cargo|lo\s+cargo|ya\s+(?:lo\s+|la\s+|los\s+|las\s+)?cargue|tengo\s+cargad[oa]s?|quedo\s+cargad[oa]|guarde|cree|registre|subi|agregue)\b[^.\n]{0,80}\b(?:plan|tareas?|cliente|crm|cronograma)\b/.test(t)
     || /\bahora\s+tengo\s+acceso\s+completo\b/.test(t);
+}
+
+/** El modelo dice que hizo algo en la PC (reiniciar, apagar, instalar…), pero eso solo lo hace el sistema con tu OK. */
+export function fingePC(texto) {
+  return /\b(?:la\s+(?:pc|compu|computadora|maquina|máquina)\s+se\s+(?:reinicia|apaga|va\s+a\s+(?:reiniciar|apagar))|reinici[eé]\s+(?:la\s+(?:pc|compu)|el\s+(?:trabajador|servicio)|ollama)|apagu[eé]\s+la\s+(?:pc|compu)|instal[eé]\s+\w|ejecut[eé]\s+(?:el\s+)?(?:comando|script)|actualic[eé]\s+(?:la\s+pc|el\s+sistema|ubuntu|los\s+paquetes)|limpi[eé]\s+la\s+(?:pc|compu|memoria))/i.test(String(texto || '').slice(0, 300));
 }
 
 export function fingeAccion(texto) {
