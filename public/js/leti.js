@@ -126,7 +126,7 @@ function burbuja(m, previo = null) {
   }
   const escuchar = puedeHablar ? el('button', { type: 'button', class: 'enlace leti-escuchar' }, 'Escuchar') : null;
   escuchar?.addEventListener('click', () => leer(m.texto, escuchar));
-  const fuentes = (m.fuentes || []).length
+  const fuentes = (m.fuentes || []).length && m.fuentesVisibles
     ? el('p', { class: 'leti-fuentes' }, 'Fuentes: ', m.fuentes.map((f, i) => [i ? ' · ' : '', el('span', { title: f.materia }, `${f.archivo}${f.pagina ? `, p. ${f.pagina}` : ''}`)]).flat())
     : null;
   // Leti propone algo en la PC y espera tu OK

@@ -13,6 +13,7 @@ const mensajeSchema = new Schema({
   trabajoId: { type: String, default: '' },
   accion: { type: String, default: '' },
   fuentes: { type: [Schema.Types.Mixed], default: [] }, // fragmentos de la biblioteca que usó: { archivo, materia, pagina }              // si es un pedido a la PC (música): qué acción
+  fuentesVisibles: { type: Boolean, default: false }, // las fuentes se muestran solo si las pidió
   error: { type: String, default: '' },
   segundos: { type: Number, default: null },        // cuánto tardó la PC en responder
   pcTareaId: { type: String, default: '' },          // si Leti propone algo en la PC y espera tu aprobación

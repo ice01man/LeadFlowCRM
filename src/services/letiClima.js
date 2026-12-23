@@ -24,15 +24,27 @@ const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 's
 const DIAS_LINDOS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
 const PISTA = /\b(?:clima|tiempo|pronostico|llueve|llover|lluvia|llovera|temperatura|calor|frio|grados|tormenta|nublado|soleado|paraguas|abrigo|campera)\b/;
-const NO_ES = /\b(?:(?:hay|tengo|tenes|tenemos|da\s+el|me\s+da\s+el)\s+tiempo|tiempo\s+(?:para|libre|que|de\s+(?:respuesta|entrega|trabajo))|cuanto\s+tiempo|a\s+tiempo|mucho\s+tiempo|poco\s+tiempo|tiempo\s+tarda|todo\s+el\s+tiempo)\b/;
+const NO_ES = /\b(?:clima\s+(?:laboral|organizacional|de\s+trabajo|del\s+equipo|de\s+negocios|politico|economico)|(?:hay|tengo|tenes|tenemos|da\s+el|me\s+da\s+el)\s+tiempo|tiempo\s+(?:para|libre|que|de\s+(?:respuesta|entrega|trabajo))|tiempo\s+(?:tenes|tengo|tenemos|hay|queda|nos\s+queda)|cuanto\s+tiempo|a\s+tiempo|mucho\s+tiempo|poco\s+tiempo|tiempo\s+tarda|todo\s+el\s+tiempo)\b/;
 
 /** ¿Es una pregunta por el clima? Devuelve { dia: 0..6 | 'finde' | null, lugar } o null. */
+// Saludos y muletillas que se dicen antes del pedido (sobre todo dictando por voz)
+const RELLENO = /^(?:(?:hola|buen\s+dia|buenas(?:\s+(?:tardes|noches))?|che|ey|hey|let[iy]|como\s+(?:andas|estas|va|te\s+va)|todo\s+bien|que\s+tal|bueno|dale|ok|perdon|disculpa|porfa|por\s+favor|te\s+(?:fijas|fijaste)|fijate|me\s+(?:decis|podes\s+decir|contas)|decime|podes|podrias|queria\s+saber|quisiera\s+saber|sabes|una\s+pregunta|te\s+queria\s+preguntar|si|que)\s+)+/;
+
 export function interpretar(textoOriginal = '') {
-  const t = sinAcentos(String(textoOriginal).trim()).replace(/[¿¡?!.,]/g, ' ').replace(/^let[iy]\s+/, '').replace(/\s+/g, ' ').trim();
-  if (!t || t.length > 120 || !PISTA.test(t) || NO_ES.test(t)) return null;
+  let t = sinAcentos(String(textoOriginal).trim()).replace(/[¿¡?!.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/\s+(?:por\s+favor|porfa|gracias)$/, '').trim();
+  if (!t || t.length > 160 || !PISTA.test(t) || NO_ES.test(t)) return null;
   if (/\b(?:pc|compu|computadora|maquina|procesador|cpu|placa|disco|notebook|servidor|gpu|equipo)\b/.test(t)) return null; // la temperatura de la PC es otra cosa
+  // "clima" o "pronóstico" en cualquier parte de un mensaje corto: es eso
+  if (/\b(?:clima|pronostico)\b/.test(t) && t.length <= 120) return armar(t);
+  t = t.replace(RELLENO, '').trim();
+  if (!t || t.length > 120) return null;
   // Tiene que sonar a pregunta por el clima, no a una charla que menciona la lluvia
-  if (!/^(?:como|que|hay|va|van|llueve|llovera|esta|hace|hara|pronostico|clima|el\s+clima|tiempo|el\s+tiempo|temperatura|cuantos|necesito|llevo|me\s+llevo|salgo|dame|decime|pasame)\b/.test(t)) return null;
+  if (!/^(?:como|que|hay|va|van|llueve|llovera|esta|hace|hara|pronostico|clima|el\s+clima|tiempo|el\s+tiempo|temperatura|cuantos|necesito|llevo|me\s+llevo|salgo|dame|pasame)\b/.test(t)) return null;
+  return armar(t);
+}
+
+function armar(t) {
   let dia = null;
   if (/\bpasado\s+manana\b/.test(t)) dia = 2;
   else if (/\bmanana\b/.test(t)) dia = 1;

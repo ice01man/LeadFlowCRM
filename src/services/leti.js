@@ -86,7 +86,7 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
     'Respondés claro y sin vueltas: párrafos cortos, listas solo cuando ayudan. Si la charla es casual, contestás casual y breve.',
     'De entrada respondé CORTO: hasta 2 párrafos breves o 5 viñetas, con lo más importante primero. Si Paulo pide más detalle ("explicame más", "en detalle", "paso a paso"), ahí sí extendete. Si el tema da para más, terminá ofreciendo ampliar en una frase.',
     'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
-    'Vos no navegás internet ni abrís el correo: el clima, el Gmail y el calendario los consulta el sistema aparte cuando Paulo los pide ("¿llueve mañana?", "¿tengo mails nuevos?", "¿qué tengo mañana?"). De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
+    'Vos no navegás internet ni abrís el correo: el clima, el Gmail y el calendario los consulta el sistema aparte cuando Paulo los pide ("¿llueve mañana?", "¿tengo mails nuevos?", "¿qué tengo mañana?"). Nunca inventes el clima, mails ni eventos: si te los piden y no vienen en este mensaje, decile que lo pida así. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
     'Nunca digas que configuraste, programaste, ejecutaste, instalaste o cambiaste algo: vos solo conversás. Las acciones las hace el sistema cuando él te lo pide con frases como "cada hora revisá …", "limpiá la PC", "ejecutá: …" o "agendá …", y el sistema confirma. Si te pide algo así, decile qué frase usar.',
     `Sobre vos misma decí solo la verdad: sos Leti y funcionás con ${modelo ? describirModelo(modelo) : 'un modelo de IA'}, que corre en la PC de Paulo; no hablás con otras IAs ni con nadie más. No te entrenás: aprendés guardando apuntes de lo que estudiás de su biblioteca, las frases de música que te enseña y lo que te pide que recuerdes ("acordate que…"). Si no sabés algo, decilo.`,
@@ -110,6 +110,12 @@ async function mensajeFallido(trabajo, error) {
   const m = await db.plataforma.letiMensajes.get(id);
   if (m && m.estado === 'pendiente') await db.plataforma.letiMensajes.update(id, { estado: 'error', error: String(error).slice(0, 300) });
 }
+
+// Las fuentes (PDF y página) se guardan siempre, pero se muestran solo si las pidió
+const PIDE_FUENTES = /\b(?:fuentes?|de\s+d[oó]nde\s+(?:lo\s+|la\s+|eso\s+)?(?:sacaste|salio|sale)|cit[aá](?:me|lo)?|con\s+(?:las\s+)?(?:citas|referencias)|en\s+qu[eé]\s+(?:pdf|documento|p[aá]gina|archivo)|seg[uú]n\s+(?:el|qu[eé])\s+(?:pdf|documento|libro|apunte))\b/i;
+export const pideFuentes = (texto) => PIDE_FUENTES.test(String(texto || ''));
+/** Saca las citas "[archivo.pdf, p. 7]" del texto cuando no pidió fuentes. */
+export const sinCitas = (texto) => String(texto || '').replace(/\s*\[(?:\d+\]\s*\[)?[^\]\n]{1,160}?,\s*p(?:á?g)?\.?\s*\d+(?:\s*[-–]\s*\d+)?\]/gi, '').replace(/\s*\[\d{1,2}\](?!\()/g, '').replace(/[ \t]+([.,;:])/g, '$1');
 
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
   if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
@@ -145,7 +151,10 @@ nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}
   } else if (fingeAccion(respuesta)) {
     // El modelo dice que agendó, marcó o movió algo, pero en esta respuesta no se hizo nada: no se muestra como hecho.
     await db.plataforma.letiMensajes.update(id, { estado: 'listo', segundos, fuentes: [], texto: 'No lo hice: no entendí bien el pedido. Probá con una de estas formas:\n- "agendá … el jueves a las 10"\n- "marcá como hecha …" o "finalizá …"\n- "pasá … al lunes"\n- "cancelá …"' });
-  } else await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: respuesta, segundos, fuentes });
+  } else {
+    const visibles = pideFuentes(trabajo.entrada?.pregunta);
+    await db.plataforma.letiMensajes.update(id, { estado: 'listo', texto: visibles ? respuesta : sinCitas(respuesta), segundos, fuentes, fuentesVisibles: visibles && fuentes.length > 0 });
+  }
   await db.plataforma.letiMensajes.update(id, { parcial: '' });
   await db.plataforma.letiConversaciones.update(m.conversacionId, { ultimaActividad: new Date() });
 });
@@ -244,10 +253,19 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto', e
       return;
     }
   }
+  // "¿De dónde sacaste eso?" / "mostrame las fuentes": las de la última respuesta, sin pasar por el modelo
+  if (/^\s*(?:¿\s*)?(?:de\s+d[oó]nde\s+(?:lo\s+|la\s+|eso\s+)?(?:sacaste|salio|sale)(?:\s+eso)?|(?:mostrame|pasame|decime|cu[aá]les\s+son)\s+(?:las\s+)?fuentes|(?:y\s+)?(?:las\s+)?fuentes|qu[eé]\s+fuentes\s+usaste)\s*\??\s*$/i.test(contenido)) {
+    const previa = (await db.plataforma.letiMensajes.list({ conversacionId: c._id, rol: 'leti' }, { sort: { createdAt: -1 }, limit: 10 })).find((x) => x.estado === 'listo' && x.accion !== 'fuentes');
+    const f = previa?.fuentes || [];
+    const texto = f.length ? `Para esa respuesta usé:\n${f.map((x) => `- ${x.archivo}${x.pagina ? `, p. ${x.pagina}` : ''}${x.materia ? ` (${x.materia})` : ''}`).join('\n')}` : 'Para esa respuesta no usé ningún documento: es lo que sé en general o lo que me pasó el sistema.';
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'fuentes' });
+    return;
+  }
   // Clima (al instante, sin IA) y Gmail (lo lee la PC; Leti nunca envía)
   const pedidoClima = letiClima.interpretar(contenido);
   if (pedidoClima) {
-    const texto = await letiClima.atender(pedidoClima);
+    const hola = /^\s*(?:hola|buen(?:os|as)?\s+(?:dia|días|día|tardes|noches))/i.test(contenido) ? `¡Hola${(usuario.nombre || '').split(/\s+/)[0] ? ` ${(usuario.nombre || '').split(/\s+/)[0]}` : ''}! 🙂\n\n` : '';
+    const texto = hola + await letiClima.atender(pedidoClima);
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'clima' });
     return;
   }
@@ -573,7 +591,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = saludoRapido(contenido) || letiClima.interpretar(contenido) || recetas.interpretar(contenido) || seguimiento.interpretar(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+  const sinPC = saludoRapido(contenido) || /^\s*(?:¿\s*)?(?:de\s+d[oó]nde|(?:mostrame|pasame|decime)\s+(?:las\s+)?fuentes|(?:y\s+)?(?:las\s+)?fuentes)/i.test(contenido) || letiClima.interpretar(contenido) || recetas.interpretar(contenido) || seguimiento.interpretar(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
     || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;
@@ -688,7 +706,7 @@ nodo.alResolver(nodo.TIPO_DOCUMENTO, async (trabajo, respuesta) => {
   const texto = sinTexto
     ? `Guardé **${archivo}** en la biblioteca (${materia}), pero no encontré texto para leer${r.error ? `: ${String(r.error).slice(0, 150)}` : ''}. Si es un PDF escaneado (fotos de páginas), por ahora no lo puedo leer.`
     : `Listo, leí **${archivo}**${Number(r.paginas) > 1 ? ` (${r.paginas} páginas)` : ''}. Lo guardé en la biblioteca, en "${materia}", así que también lo voy a tener en otras charlas. ¿Qué querés saber? Puedo resumirlo o buscarte algo puntual.`;
-  await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }] });
+  await db.plataforma.letiMensajes.update(m._id, { estado: 'listo', avance: '', texto, fuentes: sinTexto ? [] : [{ archivo, materia, pagina: 1 }], fuentesVisibles: !sinTexto });
 });
 nodo.alFallar(nodo.TIPO_DOCUMENTO, mensajeFallido);
 
