@@ -2,6 +2,7 @@
 // acá se decide qué mandar y se guarda el resultado. Si Google no está conectado, la agenda sigue igual.
 import { db } from '../store/index.js';
 import * as nodo from './nodoIA.js';
+import * as letiGmail from './letiGmail.js';
 
 const ymdAR = (d) => new Date(new Date(d).getTime() - 3 * 3600e3).toISOString().slice(0, 10);
 
@@ -41,6 +42,7 @@ export async function sincronizar(item, accion, { esTarea = false } = {}) {
 }
 
 nodo.alResolver(nodo.TIPO_GOOGLE, async (t, respuesta) => {
+  if (t.ref?.gmail) return letiGmail.resultado(t, respuesta);
   const { agendaId, accion } = t.ref || {};
   if (!agendaId) return;
   let r = {};
@@ -49,6 +51,7 @@ nodo.alResolver(nodo.TIPO_GOOGLE, async (t, respuesta) => {
   if (['borrar', 'hecha'].includes(accion)) await db.plataforma.agenda.update(agendaId, { googleId: '' }).catch(() => null);
 });
 nodo.alFallar(nodo.TIPO_GOOGLE, async (t, error) => {
+  if (t.ref?.gmail) return letiGmail.fallo(t, error);
   if (t.ref?.agendaId) await db.plataforma.agenda.update(t.ref.agendaId, { googleError: String(error || 'error').slice(0, 200) }).catch(() => null);
 });
 

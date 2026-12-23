@@ -17,6 +17,9 @@ import * as diagnostico from './letiDiagnostico.js';
 import * as letiPropuestas from './letiPropuestas.js';
 import * as seguimiento from './letiSeguimiento.js';
 import * as recetas from './letiRecetas.js';
+import * as letiClima from './letiClima.js';
+import * as letiGmail from './letiGmail.js';
+import { REGLA_EXTERNO } from './letiExterno.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
 const MAX_CARACTERES_MENSAJE = 2000;
@@ -83,10 +86,11 @@ export function instruccionesSistema(usuario, extra = '', ahora = new Date(), me
     'Respondés claro y sin vueltas: párrafos cortos, listas solo cuando ayudan. Si la charla es casual, contestás casual y breve.',
     'De entrada respondé CORTO: hasta 2 párrafos breves o 5 viñetas, con lo más importante primero. Si Paulo pide más detalle ("explicame más", "en detalle", "paso a paso"), ahí sí extendete. Si el tema da para más, terminá ofreciendo ampliar en una frase.',
     'Sos honesta: si no sabés algo, lo decís y no inventás cifras, fechas ni citas. Para cuentas importantes, mostrá el cálculo paso a paso.',
-    'No tenés acceso a internet, al correo ni al calendario. De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
+    'Vos no navegás internet ni abrís el correo: el clima, el Gmail y el calendario los consulta el sistema aparte cuando Paulo los pide ("¿llueve mañana?", "¿tengo mails nuevos?", "¿qué tengo mañana?"). De LeadFlow solo sabés lo que te pase el sistema en este mensaje: si te preguntan por clientes y no hay datos acá, sugerí preguntar "¿qué tengo hoy?" o "¿cómo viene" y el nombre del cliente.',
     'La música la maneja el sistema aparte: vos nunca digas que pusiste, pausaste o cerraste algo.',
     'Nunca digas que configuraste, programaste, ejecutaste, instalaste o cambiaste algo: vos solo conversás. Las acciones las hace el sistema cuando él te lo pide con frases como "cada hora revisá …", "limpiá la PC", "ejecutá: …" o "agendá …", y el sistema confirma. Si te pide algo así, decile qué frase usar.',
     `Sobre vos misma decí solo la verdad: sos Leti y funcionás con ${modelo ? describirModelo(modelo) : 'un modelo de IA'}, que corre en la PC de Paulo; no hablás con otras IAs ni con nadie más. No te entrenás: aprendés guardando apuntes de lo que estudiás de su biblioteca, las frases de música que te enseña y lo que te pide que recuerdes ("acordate que…"). Si no sabés algo, decilo.`,
+    REGLA_EXTERNO,
     `Hoy es ${fechaDia(ahora)}.`,
     extra ? `Indicaciones de ${nombre}:\n${extra}` : '',
     memoria.length ? `Cosas que ${nombre} te pidió que recuerdes (tenelas en cuenta cuando vengan al caso):\n${memoria.map((r) => `- ${r}`).join('\n')}` : '',
@@ -108,6 +112,7 @@ async function mensajeFallido(trabajo, error) {
 }
 
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
+  if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
   if (trabajo.ref?.temas) return seguimiento.resultado(trabajo, respuesta);
   if (trabajo.ref?.propuesta || trabajo.ref?.aprendizaje || trabajo.ref?.reglas) return letiPropuestas.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
@@ -238,6 +243,20 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto', e
       }
       return;
     }
+  }
+  // Clima (al instante, sin IA) y Gmail (lo lee la PC; Leti nunca envía)
+  const pedidoClima = letiClima.interpretar(contenido);
+  if (pedidoClima) {
+    const texto = await letiClima.atender(pedidoClima);
+    await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'clima' });
+    return;
+  }
+  const pedidoMail = letiGmail.interpretar(contenido);
+  if (pedidoMail) {
+    let r;
+    try { r = await letiGmail.atender(usuario, c, pedidoMail); } catch (e) { r = { texto: `No pude con el correo: ${e.message}` }; }
+    if (r?.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'gmail' });
+    return;
   }
   // Seguimiento: "¿qué temas tengo abiertos con X?", "cerrá el tema 2", "ordená mi semana",
   // "¿a qué leads le dedico tiempo?", "¿qué se está enfriando?"
@@ -554,7 +573,7 @@ export async function enviar(usuario, body = {}) {
   // Recuerdos, finanzas y las preguntas claras de LeadFlow se resuelven acá; lo demás necesita la PC.
   const nombres = (await db.plataforma.organizaciones.list({}, { limit: 500 })).map((o) => o.nombre);
   const lf = leadflow.interpretar(contenido, nombres);
-  const sinPC = saludoRapido(contenido) || recetas.interpretar(contenido) || seguimiento.interpretar(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
+  const sinPC = saludoRapido(contenido) || letiClima.interpretar(contenido) || recetas.interpretar(contenido) || seguimiento.interpretar(contenido) || ['aprendido', 'estado', 'minuta'].includes(letiPropuestas.interpretar(contenido)?.tipo) || letiPlan.interpretarConsulta(contenido) || preguntaModelo(contenido) || recuerdos.interpretarRecuerdo(contenido) || letiFinanzas.interpretar(contenido) || letiCRM.interpretar(contenido) || (lf && lf.tipo !== 'contexto')
     || (body.conversacionId && /^[a-f0-9]{24}$/i.test(String(body.conversacionId)) && (await db.plataforma.letiConversaciones.get(body.conversacionId).then((x) => x?.pendienteFinanzas || x?.pendienteAgenda || x?.pendienteAccion))); // respuesta a algo que esperaba tu OK
   if (!sinPC) await nodoConfigurado(); // antes de guardar nada
   let c;

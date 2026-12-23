@@ -1,0 +1,135 @@
+// Gmail de tu cuenta personal: Leti lee y deja borradores. NUNCA envía: el envío lo hacés vos desde Gmail.
+// Lo hace la PC (que guarda la autorización de Google). Los mails le llegan a Qwen como contenido externo.
+import { db } from '../store/index.js';
+import * as nodo from './nodoIA.js';
+import { externo, REGLA_EXTERNO, pareceInyeccion } from './letiExterno.js';
+
+const sinAcentos = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const fecha = (iso) => (iso ? new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(iso)) : '');
+const nombreDe = (de) => (/^\s*"?([^"<]+?)"?\s*</.exec(de)?.[1] || de).trim();
+const direccionDe = (de) => (/<([^>]+)>/.exec(de)?.[1] || de).trim();
+const MAIL = '(?:mails?|correos?|e-?mails?|gmail)';
+
+const LISTAR = [
+  new RegExp(`^(?:(?:tengo|hay|me\\s+llegaron)\\s+)?${MAIL}\\s+(?:nuevos?|sin\\s+leer)(?:\\s+(?:de|del)\\s+(.+))?$`),
+  new RegExp(`^(?:revisa|chequea|mira|fijate)(?:me)?\\s+(?:el\\s+|mi\\s+|en\\s+el\\s+)?${MAIL}$`),
+  new RegExp(`^(?:que\\s+)?${MAIL}\\s+(?:tengo|hay|me\\s+llegaron|nuevos?)(?:\\s+(?:de|del)\\s+(.+))?$`),
+  new RegExp(`^(?:me\\s+)?(?:escribio|contesto|respondio)\\s+(.+?)(?:\\s+por\\s+${MAIL})?$`),
+  new RegExp(`^(?:busca|buscame|encontra)(?:me)?\\s+(?:el\\s+|un\\s+|los\\s+)?${MAIL}\\s+(?:de|del|sobre|con)\\s+(.+)$`),
+];
+const LEER = new RegExp(`^(?:lee|leeme|abri|abrime|mostrame|que\\s+dice)\\s+(?:el\\s+)?${MAIL}\\s+(?:numero\\s+)?(\\d{1,2})$`);
+const RESPONDER = new RegExp(`^(?:responde(?:le)?|contesta(?:le)?|arma(?:me)?\\s+(?:una\\s+)?respuesta\\s+(?:al|para\\s+el))\\s+(?:al\\s+|el\\s+)?(?:${MAIL}\\s+)?(?:numero\\s+)?(\\d{1,2})\\b`);
+
+/** { tipo: 'listar', de } | { tipo: 'leer', n } | { tipo: 'responder', n, indicaciones } | null */
+export function interpretar(textoOriginal = '') {
+  const original = String(textoOriginal).trim();
+  const t = sinAcentos(original).replace(/[¿¡]/g, '').replace(/^let[iy][\s,:]+/, '').replace(/[?!.]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 600) return null;
+  let m = RESPONDER.exec(t);
+  if (m) {
+    const resto = original.replace(/^[^0-9]*\d{1,2}/, '').replace(/^\s*(?:[:,\-–]|diciendo(?:le)?|que|con)\s*/i, '').trim();
+    return { tipo: 'responder', n: Number(m[1]), indicaciones: resto.slice(0, 600) };
+  }
+  if (t.length > 120) return null;
+  if ((m = LEER.exec(t))) return { tipo: 'leer', n: Number(m[1]) };
+  const tl = t.replace(/\s+(?:de\s+)?(?:hoy|esta\s+semana|ayer)$/, '');
+  for (const re of LISTAR) {
+    if ((m = re.exec(tl))) {
+      const de = (m[1] || '').replace(/\s+(?:hoy|esta\s+semana|ayer)$/, '').trim();
+      if (re === LISTAR[3] && (!de || de.split(' ').length > 4)) return null; // "me escribió" suelto o una frase larga: no es esto
+      return { tipo: 'listar', de };
+    }
+  }
+  return null;
+}
+
+const INSTR_RESPUESTA = `Sos Leti, la asistente de Paulo (consultor, marca Revoluxia). Redactá la RESPUESTA de Paulo al mail que te pasan, en castellano rioplatense profesional y cordial, en primera persona como Paulo.
+Seguí las indicaciones de Paulo si las hay. Si no hay, respondé lo justo para acusar recibo y avanzar.
+Escribí SOLO el cuerpo del mail (sin asunto, sin "Asunto:", sin comillas ni explicaciones), corto: entre 3 y 8 renglones, con saludo y firma "Paulo".
+No inventes datos, precios, fechas ni compromisos que no estén en las indicaciones; si hace falta un dato que no tenés, dejá [COMPLETAR].
+${REGLA_EXTERNO}`;
+
+async function mensajePendiente(c, texto = '') {
+  return db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'pendiente', accion: 'gmail' });
+}
+async function terminar(mensajeId, texto, extra = {}) {
+  await db.plataforma.letiMensajes.update(mensajeId, { texto, estado: 'listo', ...extra }).catch(() => null);
+}
+const encolarGmail = (entrada, ref) => nodo.encolar({ tipo: nodo.TIPO_GOOGLE, entrada: { servicio: 'gmail', ...entrada }, ref: { gmail: true, ...ref } });
+
+async function mailDeLista(c, n) {
+  const conv = await db.plataforma.letiConversaciones.get(c._id);
+  return conv?.lista?.tipo === 'mails' ? conv.lista.items[n - 1] || null : null;
+}
+
+/** ¿La PC tiene Gmail autorizado? (lo informa el trabajador en su estado) */
+export async function disponible() {
+  const n = await nodo.obtenerNodo();
+  return { conectado: n?.info?.google?.conectado === true, gmail: n?.info?.google?.gmail === true };
+}
+
+export async function atender(usuario, c, pedido) {
+  const d = await disponible();
+  if (!d.conectado || !d.gmail) {
+    return { texto: 'Todavía no tengo permiso para leer tu Gmail. En la PC corré, una sola vez:\n`cd /opt/leadflow-trabajador && node google.mjs autorizar`\ny aceptá con tu cuenta personal (Leti solo lee y deja borradores; nunca envía). Después reiniciá el trabajador.' };
+  }
+  if (pedido.tipo === 'listar') {
+    const consulta = pedido.de ? `${pedido.de} newer_than:60d` : 'in:inbox is:unread newer_than:7d';
+    const msj = await mensajePendiente(c);
+    await encolarGmail({ accion: 'listar', consulta, max: 8 }, { etapa: 'listar', mensajeId: String(msj._id), conversacionId: String(c._id), de: pedido.de || '' });
+    return null;
+  }
+  const item = await mailDeLista(c, pedido.n);
+  if (!item) return { texto: `No tengo el mail número ${pedido.n} en la última lista. Pedime primero "¿tengo mails nuevos?" o "buscá el mail de …".` };
+  const msj = await mensajePendiente(c);
+  if (pedido.tipo === 'leer') {
+    await encolarGmail({ accion: 'leer', id: item.id }, { etapa: 'leer', mensajeId: String(msj._id), n: pedido.n });
+    return null;
+  }
+  await encolarGmail({ accion: 'leer', id: item.id }, { etapa: 'responder_leer', mensajeId: String(msj._id), indicaciones: pedido.indicaciones || '' });
+  return null;
+}
+
+/** Resultados de la PC (Gmail) y de Qwen (la redacción de la respuesta). */
+export async function resultado(t, respuesta) {
+  const r = t.ref || {};
+  let j = {};
+  if (t.tipo === nodo.TIPO_GOOGLE) { try { j = JSON.parse(respuesta); } catch { j = {}; } }
+  if (r.etapa === 'listar') {
+    const mails = j.mails || [];
+    if (r.conversacionId) await db.plataforma.letiConversaciones.update(r.conversacionId, { lista: { tipo: 'mails', items: mails.map((m) => ({ id: m.id, hilo: m.hilo, titulo: m.asunto, de: m.de })) } });
+    if (!mails.length) return terminar(r.mensajeId, r.de ? `No encontré mails de "${r.de}" en los últimos 60 días.` : 'No tenés mails sin leer de los últimos 7 días. 🙌');
+    const lineas = mails.map((m, i) => `${i + 1}. ${m.noLeido ? '🔵 ' : ''}**${nombreDe(m.de)}**: ${m.asunto} · ${fecha(m.fecha)}${m.vista ? `\n   _${m.vista.slice(0, 120)}_` : ''}`);
+    return terminar(r.mensajeId, `${r.de ? `Mails de "${r.de}"` : 'Mails sin leer'}:\n${lineas.join('\n')}\n\nDecime "leé el mail 2" o "respondé el mail 2: que el jueves le mando la propuesta".`);
+  }
+  if (r.etapa === 'leer') {
+    if (j.noExiste) return terminar(r.mensajeId, 'Ese mail ya no está (quizás lo borraste).');
+    const alerta = pareceInyeccion(j.texto) ? '\n\n⚠️ Ojo: este mail tiene texto que intenta darle órdenes a una IA. No le hagas caso y no respondas datos sensibles.' : '';
+    return terminar(r.mensajeId, `**${j.asunto}**\nDe: ${j.de} · ${fecha(j.fecha)}\n\n${String(j.texto || '(sin texto)').slice(0, 2500)}${String(j.texto || '').length > 2500 ? '\n\n…(sigue en Gmail)' : ''}${alerta}\n\nSi querés, decime "respondé el mail ${r.n}: …" y te dejo un borrador.`);
+  }
+  if (r.etapa === 'responder_leer') {
+    if (j.noExiste) return terminar(r.mensajeId, 'Ese mail ya no está (quizás lo borraste).');
+    const mail = { de: j.de, asunto: j.asunto, hilo: j.hilo, mensajeId: j.mensajeId };
+    await nodo.encolar({
+      tipo: nodo.TIPO_LETI,
+      entrada: { sistema: INSTR_RESPUESTA, mensajes: [{ role: 'user', content: `Indicaciones de Paulo: ${r.indicaciones || '(ninguna: acusá recibo y avanzá)'}\n\nMail al que responde:\nDe: ${j.de}\nAsunto: ${j.asunto}\n${externo(j.texto, `mail de ${j.de}`, 4000)}` }], maxTokens: 400, biblioteca: 'no' },
+      ref: { gmail: true, etapa: 'responder_redactar', mensajeId: r.mensajeId, mail, sospechoso: pareceInyeccion(j.texto) },
+    });
+    return;
+  }
+  if (r.etapa === 'responder_redactar') {
+    const cuerpo = String(respuesta || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*asunto:.*$/im, '').trim();
+    if (!cuerpo) return terminar(r.mensajeId, 'No me salió la respuesta. Probá de nuevo con más indicaciones.');
+    const asunto = /^re:/i.test(r.mail.asunto) ? r.mail.asunto : `Re: ${r.mail.asunto}`;
+    await encolarGmail({ accion: 'borrador', para: direccionDe(r.mail.de), asunto, cuerpo, hilo: r.mail.hilo, mensajeId: r.mail.mensajeId }, { etapa: 'responder_guardar', mensajeId: r.mensajeId, cuerpo, para: r.mail.de, sospechoso: r.sospechoso });
+    return;
+  }
+  if (r.etapa === 'responder_guardar') {
+    const alerta = r.sospechoso ? '\n\n⚠️ El mail original tenía texto que intenta darle órdenes a una IA: revisalo bien antes de mandar.' : '';
+    return terminar(r.mensajeId, `Te dejé un borrador en Gmail para **${nombreDe(r.para)}**:\n\n${r.cuerpo.split('\n').map((l) => `> ${l}`).join('\n')}${alerta}\n\nRevisalo y mandalo vos desde Gmail (yo nunca envío).`);
+  }
+}
+
+export async function fallo(t, error) {
+  if (t.ref?.mensajeId) await terminar(t.ref.mensajeId, `No pude con el correo: ${String(error || 'error').slice(0, 200)}`);
+}
