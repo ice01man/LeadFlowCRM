@@ -205,6 +205,7 @@ const limpiarInfo = (info = {}) => ({
     google: {
       conectado: info.google.conectado === true,
       configurado: info.google.configurado === true,
+      gmail: info.google.gmail === true,
       cuenta: String(info.google.cuenta || '').slice(0, 120),
       error: String(info.google.error || '').slice(0, 200),
       eventos: (Array.isArray(info.google.eventos) ? info.google.eventos : []).slice(0, 100).map((e) => ({
