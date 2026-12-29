@@ -178,8 +178,13 @@ function textoPropuesta(p) {
 export async function atender(usuario, c, pedido) {
   if (pedido.tipo === 'aprendido') return { texto: await textoAprendido(pedido.filtro) };
   const recientes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: -1 }, limit: 6 });
-  const org = await clienteDeLaCharla(pedido.cliente || '', recientes);
-  if (!org) return { texto: `No encontré a "${pedido.cliente}" entre tus clientes de LeadFlow. Decime el nombre como figura en Plataforma.` };
+  // Si nombraste un cliente, se busca SOLO ese: nunca se usa otro de la charla (no se mezclan minutas de clientes)
+  const org = await clienteDeLaCharla(pedido.cliente || '', pedido.cliente ? [] : recientes);
+  if (!org) {
+    const nombre = String(pedido.cliente).replace(/(^|\s)(\p{L})/gu, (_, e, l) => e + l.toUpperCase());
+    if (pedido.tipo === 'minuta') return { texto: `**${nombre}** no está entre tus clientes de LeadFlow, así que no guardé la minuta (para no mezclarla con la de otro cliente).\n\nCrealo en **Plataforma → Nueva organización** (por ejemplo con el nombre de su negocio) y volvé a mandarme la minuta con ese nombre: "Minuta de reunión con <nombre>: …". El texto queda acá arriba para copiarlo.` };
+    return { texto: `No encontré a "${nombre}" entre tus clientes de LeadFlow. Decime el nombre como figura en Plataforma, o crealo en **Plataforma → Nueva organización**.` };
+  }
   const rubro = await rubroDe(org);
 
   if (pedido.tipo === 'minuta') {

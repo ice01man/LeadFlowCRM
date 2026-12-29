@@ -31,6 +31,7 @@ const TEMAS = [
   /^(?:mis\s+)?(?:temas|compromisos)(?:\s+abiertos)?$/,
   /^(?:que\s+(?:quedo|tengo|hay|queda)\s+pendiente|seguimiento|que\s+le\s+debo|que\s+me\s+debe|que\s+(?:le\s+)?prometi|que\s+quedamos)\s+(?:con|de|del|a|al)\s+(.+)$/,
 ];
+const CERRAR_TODOS = /^(?:cerra|cierra|borra|limpia|elimina)(?:me)?\s+todos\s+los\s+temas\s+(?:de|con|del)\s+(.+)$/;
 const CERRAR = [
   /^(?:cerra|cierra|termina|liquida|tacha|marca\s+como\s+(?:hecho|cerrado|listo|resuelto))\s+(?:el\s+)?tema\s+(?:de\s+|del\s+|sobre\s+)?(.+)$/,
   /^(?:el\s+)?tema\s+(\d{1,2})\s+(?:esta\s+)?(?:listo|cerrado|hecho|resuelto|ya\s+esta)$/,
@@ -59,6 +60,7 @@ export function interpretar(textoOriginal = '') {
     return { tipo: 'tema_nuevo', cliente: m[1].trim(), texto, quien: esCliente ? 'cliente' : 'yo' };
   }
   if (t.length > 200) return null;
+  if ((m = CERRAR_TODOS.exec(t))) return { tipo: 'temas_cerrar_todos', cliente: m[1].trim() };
   for (const re of CERRAR) if ((m = re.exec(t))) return { tipo: 'tema_cerrar', que: m[1].trim() };
   for (const re of TEMAS) if ((m = re.exec(t))) return { tipo: 'temas', cliente: (m[1] || '').trim() };
   if (SEMANA.test(t)) return { tipo: 'semana' };
@@ -74,7 +76,9 @@ Un compromiso por renglón, con este formato exacto, sin nada más:
 YO | qué hay que hacer | cuándo
 CLIENTE | qué tiene que hacer o mandar el cliente | cuándo
 YO es Paulo o su equipo. CLIENTE es el cliente o su gente. En "cuándo" copiá lo que dice la minuta ("el viernes", "15/01", "la semana que viene") o dejalo vacío si no lo dice.
-Cada compromiso en pocas palabras, empezando con un verbo ("Mandar la propuesta ajustada"). No inventes compromisos. Si no hay ninguno, escribí NINGUNO.`;
+Cada compromiso en pocas palabras, empezando con un verbo ("Mandar la propuesta ajustada"). No inventes compromisos ni fechas: si la minuta no dice cuándo, "cuándo" va vacío. Si no hay ninguno, escribí NINGUNO.`;
+// ¿La minuta menciona alguna fecha o plazo? Si no, cualquier fecha que escriba el modelo es inventada.
+export const mencionaFecha = (texto) => /\b\d{1,2}\s*[/-]\s*\d{1,2}\b|\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b|\b(?:hoy|ma[nñ]ana|pasado\s+ma[nñ]ana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|(?:la\s+)?(?:semana|quincena)\s+(?:que\s+viene|pr[oó]xima)|(?:esta|pr[oó]xima)\s+(?:semana|quincena)|fin\s+de\s+(?:mes|a[nñ]o)|principios?\s+de\s+(?:mes|a[nñ]o|enero|febrero|marzo)|en\s+\d+\s+(?:d[ií]as|semanas|meses))\b/i.test(String(texto || ''));
 
 /** "YO | Mandar la propuesta | el viernes" → [{ quien, texto, fecha }] */
 export function leerTemas(respuesta, base = new Date()) {
@@ -147,8 +151,8 @@ async function cerrarTema(c, que) {
 
 async function nuevoTema(c, { cliente, texto, quien }) {
   const recientes = c ? await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: -1 }, limit: 6 }) : [];
-  const org = await clienteDeLaCharla(cliente, recientes);
-  if (!org) return `No encontré a "${cliente}" entre tus clientes de LeadFlow.`;
+  const org = await clienteDeLaCharla(cliente, cliente ? [] : recientes);
+  if (!org) return `No encontré a "${cliente}" entre tus clientes de LeadFlow (lo podés crear en Plataforma → Nueva organización).`;
   const f = leerFecha(texto);
   const limpio = (f?.resto || texto).replace(/\s+/g, ' ').trim();
   const tema = await db.plataforma.letiTemas.create({ organizacionId: String(org._id), cliente: org.nombre, texto: recortar(limpio.charAt(0).toUpperCase() + limpio.slice(1), 200), quien, fecha: f?.fecha || null, origen: 'manual' });
@@ -160,7 +164,7 @@ async function encolarTemas({ org, entrada, conversacionId }) {
   return nodo.encolar({
     tipo: nodo.TIPO_LETI,
     entrada: { sistema: INSTR_TEMAS, mensajes: [{ role: 'user', content: recortar(`Cliente: ${org.nombre}. Minuta del ${fechaCorta(entrada.fecha || new Date())}:\n${entrada.texto}`, 4000) }], maxTokens: 400, biblioteca: 'no' },
-    ref: { temas: true, organizacionId: String(org._id), cliente: org.nombre, refId: String(entrada._id), conversacionId: conversacionId || '', base: new Date(entrada.fecha || Date.now()).toISOString() },
+    ref: { temas: true, organizacionId: String(org._id), cliente: org.nombre, refId: String(entrada._id), conversacionId: conversacionId || '', base: new Date(entrada.fecha || Date.now()).toISOString(), conFechas: mencionaFecha(entrada.texto) },
   });
 }
 
@@ -328,6 +332,13 @@ export async function atender(usuario, c, pedido) {
   switch (pedido.tipo) {
     case 'temas': return textoTemas(c, pedido.cliente);
     case 'tema_cerrar': return cerrarTema(c, pedido.que);
+    case 'temas_cerrar_todos': {
+      const org = await clienteDeLaCharla(pedido.cliente, []);
+      if (!org) return `No encontré a "${pedido.cliente}" entre tus clientes de LeadFlow.`;
+      const abiertos = await temasAbiertos(org._id);
+      for (const x of abiertos) await db.plataforma.letiTemas.update(x._id, { estado: 'cerrado', cerradoEn: new Date() });
+      return abiertos.length ? `Listo, cerré los ${abiertos.length} temas abiertos de **${org.nombre}**.` : `**${org.nombre}** no tenía temas abiertos.`;
+    }
     case 'tema_nuevo': return nuevoTema(c, pedido);
     case 'leads': return textoLeads(pedido.cliente);
     case 'avisos': {
@@ -347,6 +358,7 @@ export async function resultado(trabajo, respuesta) {
   const ya = new Set(abiertos.map((x) => sinAcentos(x.texto)));
   const nuevos = [];
   for (const t of leerTemas(respuesta, r.base ? new Date(r.base) : new Date())) {
+    if (r.conFechas === false) t.fecha = null; // la minuta no dice cuándo: no se inventa una fecha
     if (ya.has(sinAcentos(t.texto))) continue;
     ya.add(sinAcentos(t.texto));
     nuevos.push(await db.plataforma.letiTemas.create({ organizacionId: r.organizacionId, cliente: r.cliente, ...t, origen: 'minuta', refId: r.refId }));

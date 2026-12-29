@@ -146,7 +146,7 @@ async function documentoDelCliente(usuario, org) {
 /** Pide a la PC el texto del documento adjunto en la charla. */
 export async function iniciar(usuario, c, { cliente = '', armar = false } = {}) {
   const recientes = await db.plataforma.letiMensajes.list({ conversacionId: c._id }, { sort: { createdAt: -1 }, limit: 10 });
-  const org = await clienteDeLaCharla(cliente, recientes);
+  const org = await clienteDeLaCharla(cliente, cliente ? [] : recientes);
   if (!org) {
     const nombres = (await db.plataforma.organizaciones.list({}, { sort: { nombre: 1 }, limit: 30 })).filter((o) => o.activa !== false).map((o) => o.nombre);
     return { texto: `¿En qué cliente lo cargo? No encontré${cliente ? ` "${cliente}"` : ' el nombre'}. Tus clientes: ${nombres.join(', ')}. Decime, por ejemplo: "cargá el plan en ${nombres[0] || 'Empresa'}".` };
