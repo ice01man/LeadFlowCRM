@@ -485,9 +485,21 @@ export async function clienteDeLaCharla(texto, mensajes = []) {
   const orgs = await empresasActivas();
   const comunes = new Set(['empresa', 'grupo', 'consultora', 'comercial', 'servicios', 'la', 'el', 'de', 'del', 'los', 'las', 'sa', 'srl', 'sas']);
   const palabras = (o) => sinAcentos(o.nombre).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !comunes.has(w));
+  // También por las personas del cliente: "Camila" → la organización donde Camila es usuaria (si es una sola)
+  let personas = null;
+  const porPersona = async (t) => {
+    personas ||= (await db.plataforma.usuarios.list({}, { limit: 2000 })).filter((u) => u.organizacionId && u.rol !== 'superadmin' && orgs.some((o) => String(o._id) === String(u.organizacionId)));
+    const cand = new Set();
+    for (const u of personas) {
+      const completo = sinAcentos(u.nombre).replace(/[^a-z0-9]+/g, ' ').trim();
+      const nombres = completo.split(' ').filter((w) => w.length >= 4);
+      if ((completo && t.includes(` ${completo} `)) || nombres.some((w) => t.includes(` ${w} `))) cand.add(String(u.organizacionId));
+    }
+    return cand.size === 1 ? orgs.find((o) => String(o._id) === [...cand][0]) : null;
+  };
   for (const fuente of [texto, ...mensajes.map((m) => m.texto)]) {
     const t = ` ${sinAcentos(fuente || '').replace(/[^a-z0-9]+/g, ' ')} `;
-    const o = orgs.find((x) => t.includes(` ${sinAcentos(x.nombre).replace(/[^a-z0-9]+/g, ' ').trim()} `)) || orgs.find((x) => palabras(x).some((w) => t.includes(` ${w} `)));
+    const o = orgs.find((x) => t.includes(` ${sinAcentos(x.nombre).replace(/[^a-z0-9]+/g, ' ').trim()} `)) || orgs.find((x) => palabras(x).some((w) => t.includes(` ${w} `))) || await porPersona(t);
     if (o) return o;
   }
   return null;
