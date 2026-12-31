@@ -163,12 +163,13 @@ function unirFilas(previas, nuevas, max) {
 const numero = (p) => { const m = String(p || '').replace(/[^\d.,]/g, ''); if (!m) return null; const n = Number(m.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
 function tabla(filas, fuente) {
   const conPrecio = filas.some((f) => f.precio);
-  const encabezados = ['Título', ...(conPrecio ? ['Precio', 'Precio (número)'] : []), 'Detalle', 'Link'];
-  const cuerpo = filas.map((f) => [f.titulo, ...(conPrecio ? [f.precio, numero(f.precio) ?? ''] : []), f.detalle, f.link]);
+  const conAnterior = filas.some((f) => f.anterior || f.descuento);
+  const encabezados = ['Título', ...(conPrecio ? ['Precio', 'Precio (número)'] : []), ...(conAnterior ? ['Precio anterior', 'Descuento'] : []), 'Detalle', 'Link'];
+  const cuerpo = filas.map((f) => [f.titulo, ...(conPrecio ? [f.precio, numero(f.precio) ?? ''] : []), ...(conAnterior ? [f.anterior || '', f.descuento || ''] : []), f.detalle, f.link]);
   return { encabezados: [...encabezados, 'Fuente'], filas: cuerpo.map((x) => [...x, fuente]) };
 }
 const resultados = (n) => `${n} resultado${n === 1 ? '' : 's'}`;
-const vistaPrevia = (filas, n = 10) => filas.slice(0, n).map((f, i) => `${i + 1}. ${f.titulo}${f.precio ? ` · **${f.precio}**` : ''}${!f.precio && f.detalle ? ` · ${f.detalle.slice(0, 80)}` : ''}`).join('\n');
+const vistaPrevia = (filas, n = 10) => filas.slice(0, n).map((f, i) => `${i + 1}. ${f.titulo}${f.precio ? ` · **${f.precio}**` : ''}${f.descuento ? ` (${f.descuento} OFF)` : ''}${!f.precio && f.detalle ? ` · ${f.detalle.slice(0, 80)}` : ''}`).join('\n');
 
 /** Arranca un pedido de navegación. Devuelve { texto } (al instante) o null (lo hace la PC y avisa). */
 export async function atender(usuario, c, pedido) {

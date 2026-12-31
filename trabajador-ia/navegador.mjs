@@ -239,14 +239,23 @@ const EXTRAER = `(() => {
     }
   }
   if (!mejor) return { url: location.href, titulo: document.title, filas: [] };
+  // El precio tachado (anterior) va aparte: el "Precio" es el actual
+  const TACHADO = 's, del, strike, [class*=previous i], [class*=original i], [class*=tachad i], [class*=old-price i], [class*=price-before i], [class*=strike i], [class*=crossed i], [class*=list-price i], [aria-label*=anterior i], [aria-label*=Antes i]';
   const filas = mejor.items.map((h) => {
     const texto = limpio(h.innerText);
     const enc = h.querySelector('h1, h2, h3, h4, [class*=title i], [class*=titulo i]');
     const link = h.matches('a[href]') ? h : h.querySelector('a[href]');
     const titulo = limpio(enc?.innerText || link?.innerText || texto.split(' · ')[0]).slice(0, 200);
-    const precio = (texto.match(precioRe) || [''])[0];
-    const detalle = limpio(texto.replace(titulo, '').replace(precio, '')).slice(0, 300);
-    return { titulo, precio, link: link?.href || '', detalle };
+    const anteriores = [...h.querySelectorAll(TACHADO)].map((x) => (limpio(x.innerText).match(precioRe) || [''])[0]).filter(Boolean);
+    const copia = h.cloneNode(true);
+    copia.querySelectorAll(TACHADO).forEach((x) => x.remove());
+    // Las cuotas ("12 cuotas de $ 91.749") no son el precio
+    const sinCuotas = limpio(copia.innerText || copia.textContent).replace(/\\d+\\s*cuotas?\\s+(?:sin\\s+inter[eé]s\\s+)?de\\s+(?:US\\$|U\\$S|USD|ARS|\\$)\\s?[\\d.,]+/gi, ' ');
+    const precio = (sinCuotas.match(precioRe) || [''])[0];
+    const descuento = (texto.match(/(\\d{1,2})\\s*%\\s*(?:OFF|de\\s+descuento|dto)/i) || [])[1] || '';
+    const quitar = (t, x) => (x ? t.split(x).join(' ') : t);
+    const detalle = limpio(quitar(quitar(quitar(texto, titulo), precio), anteriores[0]).replace(/\\d{1,2}\\s*%\\s*OFF/gi, ' ')).slice(0, 300);
+    return { titulo, precio, anterior: anteriores[0] || '', descuento: descuento ? descuento + '%' : '', link: link?.href || '', detalle };
   }).filter((f) => f.titulo);
   return { url: location.href, titulo: document.title, filas };
 })()`;
@@ -259,14 +268,20 @@ const crc32 = (buf) => { let c = 0xFFFFFFFF; for (const b of buf) c = TABLA_CRC[
 
 function zip(archivos) {
   const locales = []; const centrales = []; let pos = 0;
+  // Fecha y hora válidas en formato DOS (con 0 las versiones nuevas de LibreOffice dicen que el archivo está dañado)
+  const d = new Date();
+  const hora = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+  const fecha = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   for (const [nombre, contenido] of Object.entries(archivos)) {
     const datos = Buffer.from(contenido, 'utf8');
     const comprimido = zlib.deflateRawSync(datos);
     const n = Buffer.from(nombre, 'utf8');
     const crc = crc32(datos);
     const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(hora, 10); local.writeUInt16LE(fecha, 12);
     local.writeUInt32LE(crc, 14); local.writeUInt32LE(comprimido.length, 18); local.writeUInt32LE(datos.length, 22); local.writeUInt16LE(n.length, 26);
-    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8); central.writeUInt16LE(8, 10);
+    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(0x0314, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8); central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(hora, 12); central.writeUInt16LE(fecha, 14); central.writeUInt32LE((0o100644 << 16) >>> 0, 38);
     central.writeUInt32LE(crc, 16); central.writeUInt32LE(comprimido.length, 20); central.writeUInt32LE(datos.length, 24); central.writeUInt16LE(n.length, 28); central.writeUInt32LE(pos, 42);
     locales.push(local, n, comprimido); centrales.push(central, n);
     pos += 30 + n.length + comprimido.length;
@@ -290,7 +305,7 @@ export function guardarExcel(nombre, encabezados, filas) {
   const ahora = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
   const limpio = String(nombre || 'datos').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'datos';
   const ruta = path.join(carpeta, `${limpio} ${ahora}.xlsx`);
-  const celda = (v, i, r, estilo = 0) => (typeof v === 'number' ? `<c r="${columna(i)}${r}"${estilo ? ` s="${estilo}"` : ''}><v>${v}</v></c>` : `<c r="${columna(i)}${r}" t="inlineStr"${estilo ? ` s="${estilo}"` : ''}><is><t xml:space="preserve">${xml(v)}</t></is></c>`);
+  const celda = (v, i, r, estilo = 0) => (typeof v === 'number' && Number.isFinite(v) ? `<c r="${columna(i)}${r}"${estilo ? ` s="${estilo}"` : ''}><v>${v}</v></c>` : `<c r="${columna(i)}${r}" t="inlineStr"${estilo ? ` s="${estilo}"` : ''}><is><t xml:space="preserve">${xml(v)}</t></is></c>`);
   const anchos = encabezados.map((h, i) => Math.min(60, Math.max(10, h.length + 2, ...filas.slice(0, 200).map((f) => String(f[i] ?? '').length * 0.9))));
   const hoja = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${anchos.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w.toFixed(1)}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1">${encabezados.map((h, i) => celda(h, i, 1, 1)).join('')}</row>${filas.map((f, j) => `<row r="${j + 2}">${f.map((v, i) => celda(v ?? '', i, j + 2)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A1:${columna(encabezados.length - 1)}${filas.length + 1}"/></worksheet>`;
   const archivos = {

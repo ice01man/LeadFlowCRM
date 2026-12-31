@@ -24,7 +24,7 @@ const app = vaciar(document.getElementById('app'));
 const chip = el('span', { class: 'semaforo' });
 const listaConv = el('nav', { class: 'leti-conversaciones', 'aria-label': 'Conversaciones' });
 const hilo = el('div', { class: 'leti-hilo', 'aria-live': 'polite' });
-const entrada = el('textarea', { id: 'leti-texto', rows: '1', maxlength: '2000', placeholder: `Escribile a Leti…${tactil ? '' : ' (Enter envía, Shift+Enter baja de línea)'}`, 'aria-label': 'Mensaje para Leti' });
+const entrada = el('textarea', { id: 'leti-texto', rows: '1', maxlength: '4000', placeholder: `Escribile a Leti…${tactil ? '' : ' (Enter envía, Shift+Enter baja de línea)'}`, 'aria-label': 'Mensaje para Leti' });
 const enviar = el('button', { type: 'submit', class: 'chico' }, 'Enviar');
 
 // Dictado por voz: lo hace el navegador (Chrome, Edge y Android). En los que no lo tienen, el botón no aparece.
