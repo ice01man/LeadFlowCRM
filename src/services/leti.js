@@ -20,6 +20,7 @@ import * as recetas from './letiRecetas.js';
 import * as letiClima from './letiClima.js';
 import * as letiGmail from './letiGmail.js';
 import * as letiArchivos from './letiArchivos.js';
+import * as letiNavegar from './letiNavegar.js';
 import { REGLA_EXTERNO } from './letiExterno.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
@@ -121,6 +122,7 @@ export const sinCitas = (texto) => String(texto || '').replace(/\s*\[(?:\d+\]\s*
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
   if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
   if (trabajo.ref?.archivos) return letiArchivos.resultado(trabajo, respuesta);
+  if (trabajo.ref?.navegar) return letiNavegar.resultado(trabajo, respuesta);
   if (trabajo.ref?.temas) return seguimiento.resultado(trabajo, respuesta);
   if (trabajo.ref?.propuesta || trabajo.ref?.aprendizaje || trabajo.ref?.reglas) return letiPropuestas.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
@@ -191,12 +193,13 @@ nodo.alResolver(nodo.TIPO_INTENCION, async (trabajo, respuesta) => {
   return pedirRespuesta(usuario, c, mensajes, { mensajeId: m._id, biblioteca: !r.biblioteca || r.biblioteca === 'auto' ? 'no' : r.biblioteca, desde: trabajo.createdAt });
 });
 nodo.alFallar(nodo.TIPO_INTENCION, mensajeFallido);
-nodo.alFallar(nodo.TIPO_LETI, mensajeFallido);
+nodo.alFallar(nodo.TIPO_LETI, (t, e) => (t.ref?.navegar ? letiNavegar.fallo(t, e) : mensajeFallido(t, e)));
 
 // Acciones en la PC (música): la respuesta es el texto que devuelve la PC ("Listo, está sonando…").
 nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
   if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
   if (trabajo.ref?.archivos) return letiArchivos.resultado(trabajo, respuesta);
+  if (trabajo.ref?.navegar) return letiNavegar.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
   if (!id) return;
   const m = await db.plataforma.letiMensajes.get(id);
@@ -205,7 +208,7 @@ nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
   const a = trabajo.ref?.aprender;
   if (a?.usuarioId && a.frase) await recuerdos.aprenderFrase(a.usuarioId, a.frase, a.pedido);
 });
-nodo.alFallar(nodo.TIPO_ACCION_PC, (t, e) => (t.ref?.gmail ? letiGmail.fallo(t, e) : t.ref?.archivos ? letiArchivos.fallo(t, e) : mensajeFallido(t, e)));
+nodo.alFallar(nodo.TIPO_ACCION_PC, (t, e) => (t.ref?.gmail ? letiGmail.fallo(t, e) : t.ref?.archivos ? letiArchivos.fallo(t, e) : t.ref?.navegar ? letiNavegar.fallo(t, e) : mensajeFallido(t, e)));
 
 /** Mensaje de Leti a completar: el que ya existe (si venía esperando) o uno nuevo. */
 async function mensajeLeti(c, mensajeId, datos) {
@@ -280,6 +283,14 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto', e
     let r;
     try { r = await letiGmail.atender(usuario, c, pedidoMail); } catch (e) { r = { texto: `No pude con el correo: ${e.message}` }; }
     if (r?.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'gmail' });
+    return;
+  }
+  // Navegar webs públicas y juntar datos: "buscá notebook i5 en mercadolibre y pasá los precios a un excel"
+  const pedidoNav = letiNavegar.pideExcel(contenido) ? { tipo: 'excel' } : letiNavegar.interpretar(contenido);
+  if (pedidoNav) {
+    let r;
+    try { r = pedidoNav.tipo === 'excel' ? await letiNavegar.aExcel(c) : await letiNavegar.atender(usuario, c, pedidoNav); } catch (e) { r = { texto: `No pude: ${e.message}` }; }
+    if (r?.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'navegar' });
     return;
   }
   // Seguimiento: "¿qué temas tengo abiertos con X?", "cerrá el tema 2", "ordená mi semana",

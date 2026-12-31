@@ -14,8 +14,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import * as archivos from './archivos.mjs';
+import * as navegador from './navegador.mjs';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -247,7 +248,7 @@ async function volumen(valor) {
   return m ? Math.round(Number(m[1]) * 100) : null;
 }
 
-async function ejecutar({ accion, url, titulo, valor } = {}) {
+async function ejecutar({ accion, url, titulo, valor, paso } = {}) {
   switch (accion) {
     case 'poner': {
       // Si el pedido trae volumen ("…a volumen 25"), se ajusta antes de que empiece a sonar
@@ -264,6 +265,8 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
     case 'sonando': return sonando();
     case 'cerrar': return (await cerrarMusica()) ? 'Cerré YouTube Music en la PC.' : 'No había música abierta.';
     // Apps y archivos (las reglas de qué se puede están en archivos.mjs)
+    // Navegador de Leti (webs públicas, ventana propia; reglas en navegador.mjs)
+    case 'navegar': { const nav = await navegadorElegido(); return JSON.stringify(await navegador.paso(nav.tipo === 'chromium' ? nav.bin : null, paso || {})); }
     case 'apps': return JSON.stringify({ apps: archivos.listarApps({ filtro: String(valor || '') }) });
     case 'apps_abiertas': return JSON.stringify({ apps: archivos.listarApps({ filtro: String(valor || ''), abiertas: true }) });
     case 'abrir_app': return archivos.abrirApp(String(valor || ''));
@@ -282,7 +285,7 @@ const servidor = http.createServer((req, res) => {
   const responder = (codigo, obj) => { res.writeHead(codigo, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (req.method !== 'POST' || req.url !== '/accion') return responder(404, { error: 'No existe' });
   let cuerpo = '';
-  req.on('data', (d) => { cuerpo += d; if (cuerpo.length > 10e3) req.destroy(); });
+  req.on('data', (d) => { cuerpo += d; if (cuerpo.length > 3e6) req.destroy(); }); // el Excel de la navegación puede traer varias filas
   req.on('end', async () => {
     let datos;
     try { datos = JSON.parse(cuerpo || '{}'); } catch { return responder(400, { error: 'Pedido inválido' }); }
@@ -292,7 +295,7 @@ const servidor = http.createServer((req, res) => {
       fila = turno.catch(() => null);
       const texto = await turno;
       // El contenido de los archivos y las búsquedas no va al registro (puede ser privado)
-      log(`${datos.accion}: ${['leer_archivo', 'buscar_archivos'].includes(datos.accion) ? `listo (${String(texto).length} caracteres)` : texto}`);
+      log(`${datos.accion}${datos.accion === 'navegar' ? ` (${datos.paso?.accion})` : ''}: ${['leer_archivo', 'buscar_archivos', 'navegar'].includes(datos.accion) ? `listo (${String(texto).length} caracteres)` : texto}`);
       responder(200, { texto });
     } catch (e) {
       log(`${datos.accion}: error: ${e.message}`);

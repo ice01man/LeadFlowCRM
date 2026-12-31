@@ -22,7 +22,7 @@ import * as google from './google.mjs';
 import { execFile } from 'node:child_process';
 import { accionPC, temperatura, cuidarMemoria, pideReinicio, actualizadoHace } from './pc.mjs';
 
-const VERSION = '1.19.1';
+const VERSION = '1.20.0';
 // Avisos de la PC para el chat de Leti (memoria cuidada, reinicio por actualizaciones…): LeadFlow los muestra una vez
 const avisos = []; // [{ id, texto, cuando }]
 let ultimoCuidado = null; // { texto, cuando } (se muestra en LeadFlow → Agente IA)
@@ -420,7 +420,7 @@ function accionEnEscritorio(entrada) {
   const socketPath = `${process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`}/leti-escritorio.sock`;
   const cuerpo = JSON.stringify(entrada || {});
   return new Promise((ok, mal) => {
-    const req = http.request({ socketPath, path: '/accion', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(cuerpo) }, timeout: 60e3 }, (res) => {
+    const req = http.request({ socketPath, path: '/accion', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(cuerpo) }, timeout: entrada?.accion === 'navegar' ? 120e3 : 60e3 }, (res) => {
       let datos = '';
       res.on('data', (d) => { datos += d; });
       res.on('end', () => {
