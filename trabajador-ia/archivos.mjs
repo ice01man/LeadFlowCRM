@@ -43,7 +43,7 @@ export function apps() {
       const nombre = campo('Name[es]') || campo('Name');
       if (!nombre) continue;
       // Otros nombres para encontrarla: el inglés, el genérico ("Navegador web") y las palabras clave
-      const otros = [campo('Name'), campo('GenericName[es]'), campo('GenericName'), campo('Keywords[es]'), campo('Keywords')].join(';');
+      const otros = [campo('Name'), campo('GenericName[es]'), campo('GenericName'), campo('Keywords[es]'), campo('Keywords'), campo('Categories')].join(';');
       vistos.set(f, { id: f, nombre, otros, exec: campo('Exec'), clase: campo('StartupWMClass'), archivo: path.join(dir, f) });
     }
   }
@@ -57,6 +57,8 @@ const EQUIVALENCIAS = {
   'administrador de tareas': 'system monitor', calendario: 'calendar', fotos: 'photos', imagenes: 'image viewer', 'visor de imagenes': 'image viewer',
   'visor de pdf': 'document viewer', documentos: 'document viewer', reloj: 'clocks', camara: 'camera', 'captura de pantalla': 'screenshot', mapas: 'maps',
   musica: 'music', videos: 'videos', 'tienda de software': 'software', 'gestor de software': 'software manager', 'grabadora de sonido': 'sound recorder',
+  oficina: 'office', navegador: 'browser', navegadores: 'browser', internet: 'network', juegos: 'game', graficos: 'graphics', diseno: 'graphics',
+  programacion: 'development', desarrollo: 'development', sonido: 'audio', audio: 'audio', video: 'video', sistema: 'system', utilidades: 'utility',
   'planilla': 'calc', 'hoja de calculo': 'calc', 'procesador de texto': 'writer', 'presentaciones': 'impress', 'vs code': 'visual studio code', vscode: 'visual studio code',
 };
 
@@ -133,6 +135,37 @@ export function procesosDe(nombres) {
   }
   const pids = new Set(lista.map((p) => p.pid));
   return lista.filter((p) => !pids.has(p.ppid)); // solo el principal de cada árbol
+}
+
+/** Nombres de los procesos tuyos que están corriendo ahora (una sola pasada por /proc). */
+function procesosCorriendo() {
+  const uid = process.getuid();
+  const nombres = new Set();
+  for (const pid of fs.readdirSync('/proc').filter((x) => /^\d+$/.test(x))) {
+    try {
+      if (fs.statSync(`/proc/${pid}`).uid !== uid) continue;
+      const linea = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+      if (linea.includes('leti-musica')) continue;
+      nombres.add(fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim().toLowerCase());
+      nombres.add(path.basename(linea.split('\0')[0]).toLowerCase());
+    } catch { /* terminó */ }
+  }
+  return nombres;
+}
+
+/** Las apps del menú: todas, las que coinciden con un filtro, o solo las abiertas ahora. */
+export function listarApps({ filtro = '', abiertas = false } = {}) {
+  let lista = apps();
+  if (filtro) {
+    const q = sinAcentos(filtro).trim();
+    const eq = EQUIVALENCIAS[q];
+    lista = lista.filter((a) => [q, eq].filter(Boolean).some((x) => sinAcentos(`${a.nombre};${a.id};${a.otros || ''}`).includes(x)));
+  }
+  if (abiertas) {
+    const corriendo = procesosCorriendo();
+    lista = lista.filter((a) => nombresDeProceso(a).some((n) => corriendo.has(n) || corriendo.has(n.slice(0, 15))));
+  }
+  return lista.map((a) => ({ nombre: a.nombre, id: a.id.replace(/\.desktop$/, ''), ingles: a.otros?.split(';')[0] && a.otros.split(';')[0] !== a.nombre ? a.otros.split(';')[0] : '' }));
 }
 
 export async function abrirApp(pedido) {

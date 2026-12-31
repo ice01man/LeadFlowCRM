@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import * as archivos from './archivos.mjs';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -264,6 +264,8 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
     case 'sonando': return sonando();
     case 'cerrar': return (await cerrarMusica()) ? 'Cerré YouTube Music en la PC.' : 'No había música abierta.';
     // Apps y archivos (las reglas de qué se puede están en archivos.mjs)
+    case 'apps': return JSON.stringify({ apps: archivos.listarApps({ filtro: String(valor || '') }) });
+    case 'apps_abiertas': return JSON.stringify({ apps: archivos.listarApps({ filtro: String(valor || ''), abiertas: true }) });
     case 'abrir_app': return archivos.abrirApp(String(valor || ''));
     case 'cerrar_app': return archivos.cerrarApp(String(valor || ''));
     case 'buscar_archivos': return JSON.stringify({ archivos: archivos.buscarArchivos(String(valor || '')) });

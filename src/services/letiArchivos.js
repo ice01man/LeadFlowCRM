@@ -15,12 +15,19 @@ const COSA_ARCHIVO = '(?:archivo|documento|pdf|planilla|excel|word|presentacion|
 const PARECE_ARCHIVO = new RegExp(`\\b${COSA_ARCHIVO}s?\\b|\\.[a-z0-9]{2,5}$`);
 const NO_SON_APPS = /^(?:el\s+|la\s+|los\s+|las\s+)?(?:tema|temas|musica|youtube\s+music|mail|correo|mails|plan|propuesta|reunion|minuta|conversacion|charla|chat|sesion|puerto|puertos|caja|ventas?|mes|dia|semana|todos\s+los\s+temas|la\s+compu|la\s+pc|pc)\b/;
 
-/** { tipo: 'abrir_app'|'cerrar_app'|'buscar'|'abrir_archivo'|'leer', ... } | null */
+const APP = '(?:apps?|aplicaciones?|programas?)';
+
+/** { tipo: 'abrir_app'|'cerrar_app'|'apps'|'buscar'|'abrir_archivo'|'leer', ... } | null */
 export function interpretar(textoOriginal = '') {
   const original = String(textoOriginal).trim();
   const t = sinAcentos(original).replace(/[¿¡]/g, '').replace(/^let[iy][\s,:]+/, '').replace(/[?!.]+$/g, '').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 300) return null;
   let m;
+  // Consultar apps: "¿qué apps tengo?", "¿qué programas están abiertos?", "¿tengo una app para PDF?", "¿está abierto Brave?"
+  if ((m = new RegExp(`^(?:que|cuales)\\s+(?:son\\s+(?:las|los)\\s+)?${APP}\\s+(?:tengo\\s+|hay\\s+)?(?:abiert[oa]s|corriendo|en\\s+uso|activ[oa]s)$|^(?:que|cuales)\\s+${APP}\\s+(?:estan|tengo)\\s+(?:abiert[oa]s|corriendo)$`).exec(t))) return { tipo: 'apps', abiertas: true, filtro: '' };
+  if ((m = new RegExp(`^(?:que|cuales)\\s+${APP}\\s+(?:tengo|hay)(?:\\s+instalad[oa]s)?(?:\\s+(?:de|para|con)\\s+(.+))?$|^(?:lista(?:me)?|mostrame)\\s+(?:las\\s+|los\\s+|mis\\s+)?${APP}(?:\\s+(?:de|para)\\s+(.+))?$`).exec(t))) return { tipo: 'apps', abiertas: false, filtro: (m[1] || m[2] || '').trim() };
+  if ((m = new RegExp(`^(?:tengo|hay)\\s+(?:instalad[oa]\\s+)?(?:una?\\s+|algun[oa]?\\s+)?(?:${APP}\\s+)?(?:de\\s+|para\\s+|que\\s+se\\s+llame\\s+)?(.+?)(?:\\s+instalad[oa])?$`).exec(t)) && new RegExp(`\\b${APP}\\b|instalad`).test(t)) return { tipo: 'apps', abiertas: false, filtro: m[1].trim(), pregunta: true };
+  if ((m = /^(?:esta|estan)\s+(?:abiert[oa]s?|corriendo)\s+(?:el\s+|la\s+)?(.+)$|^(?:el\s+|la\s+)?(.+?)\s+(?:esta|sigue)\s+(?:abiert[oa]|corriendo)$/.exec(t)) && !NO_SON_APPS.test(m[1] || m[2])) return { tipo: 'apps', abiertas: true, filtro: (m[1] || m[2]).trim(), pregunta: true };
   // Leer: "leé el archivo 2", "resumime el pdf presupuesto", "¿qué dice el archivo 1 sobre los precios?"
   if ((m = new RegExp(`^(?:lee(?:me)?|resumi(?:me)?|resume(?:me)?|que\\s+dice|que\\s+hay\\s+en|revisa(?:me)?|analiza(?:me)?)\\s+(?:el\\s+|la\\s+|ese\\s+|esa\\s+)?${COSA_ARCHIVO}\\s+(?:numero\\s+)?(.+?)(?:\\s+(?:y\\s+)?(?:sobre|acerca\\s+de|respecto\\s+de|y\\s+decime|y\\s+contame)\\s+(.+))?$`).exec(t))) {
     const limpio = original.replace(/[?!.\s]+$/, '');
@@ -62,6 +69,7 @@ async function archivoDeLista(c, que) {
 
 /** Atiende el pedido. Devuelve { texto } (al instante) o null (lo hace la PC y avisa en el chat). */
 export async function atender(usuario, c, pedido) {
+  if (pedido.tipo === 'apps') { await pendiente(c, pedido.abiertas ? 'apps_abiertas' : 'apps', { entrada: { valor: pedido.filtro || '' }, ref: { filtro: pedido.filtro || '', pregunta: Boolean(pedido.pregunta) } }); return null; }
   if (pedido.tipo === 'abrir_app') { await pendiente(c, 'abrir_app', { entrada: { valor: pedido.app } }); return null; }
   if (pedido.tipo === 'cerrar_app') {
     // Cerrar pide tu OK: puede haber algo sin guardar
@@ -134,6 +142,19 @@ export async function resultado(t, respuesta) {
   if (['abrir_app', 'cerrar_app', 'abrir_archivo'].includes(r.etapa)) return terminar(r.mensajeId, respuesta);
   let j = {};
   try { j = JSON.parse(respuesta); } catch { return terminar(r.mensajeId, String(respuesta).slice(0, 300)); }
+  if (r.etapa === 'apps' || r.etapa === 'apps_abiertas') {
+    const lista = j.apps || [];
+    const abiertas = r.etapa === 'apps_abiertas';
+    const nombre = (a) => `${a.nombre}${a.ingles ? ` (${a.ingles})` : ''}`;
+    if (r.pregunta) {
+      if (!lista.length) return terminar(r.mensajeId, abiertas ? `No, ${r.filtro} no está abierta.` : `No encontré ninguna app de "${r.filtro}" en el menú de la PC.`);
+      return terminar(r.mensajeId, abiertas ? `Sí, está abierta: ${lista.map(nombre).join(', ')}. Si querés, decime "cerrá ${lista[0].nombre}".` : `Sí: ${lista.map(nombre).join(', ')}. Para abrirla decime "abrí ${lista[0].nombre}".`);
+    }
+    if (!lista.length) return terminar(r.mensajeId, abiertas ? 'No hay ninguna app del menú abierta ahora (sin contar mi música).' : `No encontré apps${r.filtro ? ` de "${r.filtro}"` : ''} en el menú de la PC.`);
+    const MAX = 60;
+    const titulo = abiertas ? `Apps abiertas ahora (${lista.length})` : `Apps${r.filtro ? ` de "${r.filtro}"` : ''} en el menú de la PC (${lista.length})`;
+    return terminar(r.mensajeId, `${titulo}:\n${lista.slice(0, MAX).map((a) => `- ${nombre(a)}`).join('\n')}${lista.length > MAX ? `\n…y ${lista.length - MAX} más. Filtrá así: "¿qué apps tengo de oficina?"` : ''}\n\nPodés decirme "abrí …" o "cerrá …" con cualquiera de estos nombres.`);
+  }
   if (r.etapa === 'buscar_archivos') {
     const lista = j.archivos || [];
     if (r.conversacionId) await db.plataforma.letiConversaciones.update(r.conversacionId, { lista: { tipo: 'archivos', items: lista.map((a) => ({ ruta: a.ruta, titulo: a.nombre })) } });
