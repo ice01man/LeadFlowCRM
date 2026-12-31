@@ -37,31 +37,48 @@ export function apps() {
       let txt = '';
       try { txt = fs.readFileSync(path.join(dir, f), 'utf8'); } catch { continue; }
       const entrada = txt.split(/^\[/m).find((b) => b.startsWith('Desktop Entry]')) || '';
-      const campo = (k) => new RegExp(`^${k}=(.*)$`, 'm').exec(entrada)?.[1]?.trim() || '';
+      const campo = (k) => new RegExp(`^${k.replace(/[[\]]/g, '\\$&')}=(.*)$`, 'm').exec(entrada)?.[1]?.trim() || '';
       if (campo('Type') && campo('Type') !== 'Application') continue;
       if (/^true$/i.test(campo('NoDisplay')) || /^true$/i.test(campo('Hidden'))) continue;
       const nombre = campo('Name[es]') || campo('Name');
       if (!nombre) continue;
-      vistos.set(f, { id: f, nombre, exec: campo('Exec'), clase: campo('StartupWMClass'), archivo: path.join(dir, f) });
+      // Otros nombres para encontrarla: el inglés, el genérico ("Navegador web") y las palabras clave
+      const otros = [campo('Name'), campo('GenericName[es]'), campo('GenericName'), campo('Keywords[es]'), campo('Keywords')].join(';');
+      vistos.set(f, { id: f, nombre, otros, exec: campo('Exec'), clase: campo('StartupWMClass'), archivo: path.join(dir, f) });
     }
   }
   return [...vistos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
 
-/** La app que mejor coincide con lo pedido ("brave", "el libreoffice", "visual studio code"). */
+// Nombres en castellano de apps que en el menú suelen figurar en inglés
+const EQUIVALENCIAS = {
+  calculadora: 'calculator', terminal: 'terminal', consola: 'terminal', archivos: 'files', explorador: 'files', 'explorador de archivos': 'files',
+  'editor de texto': 'text editor', 'bloc de notas': 'text editor', configuracion: 'settings', ajustes: 'settings', 'monitor del sistema': 'system monitor',
+  'administrador de tareas': 'system monitor', calendario: 'calendar', fotos: 'photos', imagenes: 'image viewer', 'visor de imagenes': 'image viewer',
+  'visor de pdf': 'document viewer', documentos: 'document viewer', reloj: 'clocks', camara: 'camera', 'captura de pantalla': 'screenshot', mapas: 'maps',
+  musica: 'music', videos: 'videos', 'tienda de software': 'software', 'gestor de software': 'software manager', 'grabadora de sonido': 'sound recorder',
+  'planilla': 'calc', 'hoja de calculo': 'calc', 'procesador de texto': 'writer', 'presentaciones': 'impress', 'vs code': 'visual studio code', vscode: 'visual studio code',
+};
+
+/** La app que mejor coincide con lo pedido ("brave", "la calculadora", "visual studio code"). */
 export function buscarApp(pedido, lista = apps()) {
-  const q = sinAcentos(pedido).replace(/^(?:el|la|los|las)\s+/, '').replace(/\s+/g, ' ').trim();
-  if (!q) return null;
-  const puntos = (a) => {
+  const q0 = sinAcentos(pedido).replace(/^(?:el|la|los|las|un|una)\s+/, '').replace(/\s+/g, ' ').trim();
+  if (!q0) return null;
+  const consultas = [...new Set([q0, EQUIVALENCIAS[q0]].filter(Boolean))];
+  const puntosDe = (a, q) => {
     const n = sinAcentos(a.nombre);
     const id = sinAcentos(a.id.replace(/\.desktop$/, ''));
+    const otros = sinAcentos(a.otros || '').split(';').map((x) => x.trim()).filter(Boolean);
     if (n === q || id === q) return 100;
+    if (otros.includes(q)) return 90;
     if (n.startsWith(q) || id.split(/[.-]/).includes(q)) return 80;
     if (n.includes(q) || id.includes(q)) return 60;
+    if (otros.some((o) => o.includes(q))) return 50;
     const palabras = q.split(' ').filter((p) => p.length > 2);
     const ok = palabras.filter((p) => n.includes(p) || id.includes(p)).length;
     return palabras.length && ok === palabras.length ? 40 : 0;
   };
+  const puntos = (a) => Math.max(...consultas.map((q) => puntosDe(a, q)));
   return lista.map((a) => ({ a, p: puntos(a) })).filter((x) => x.p > 0).sort((x, y) => y.p - x.p || x.a.nombre.length - y.a.nombre.length)[0]?.a || null;
 }
 
@@ -75,7 +92,7 @@ export function ejecutableDe(app) {
 }
 
 // Procesos que nunca se cierran (el sistema, el escritorio, LeadFlow y Leti)
-const PROTEGIDOS = /^(?:systemd.*|init|dbus.*|gnome-.*|cinnamon.*|muffin|nemo-desktop|xfce4-.*|xfwm4|plasmashell|kwin.*|xwayland|xorg|gdm.*|lightdm|sddm|pipewire.*|wireplumber|pulseaudio|node|nodejs|ollama|cloudflared|docker.*|containerd.*|sshd?|bash|zsh|sh|dash|sudo|su|login|polkit.*|networkmanager|nm-.*|ibus.*|fcitx.*|gvfs.*|tracker.*|evolution-.*|at-spi.*|xdg-.*|snapd|packagekitd|apt.*|dpkg|unattended.*|update-.*|leti.*|leadflow.*|journald|udisksd|upowerd|colord|cups.*|avahi.*|bluetoothd|thermald|cron|rsyslogd|accounts-daemon|gsd-.*|mutter.*)$/i;
+const PROTEGIDOS = /^(?:systemd.*|init|dbus.*|gnome-(?:shell.*|session.*|keyring.*|settings-daemon|terminal-server|remote-desktop.*)|cinnamon(?:-session.*|-launcher|-screensaver.*|-killer-daemon)?|csd-.*|muffin|nemo-desktop|xfce4-.*|xfwm4|plasmashell|kwin.*|xwayland|xorg|gdm.*|lightdm|sddm|pipewire.*|wireplumber|pulseaudio|node|nodejs|ollama|cloudflared|docker.*|containerd.*|sshd?|bash|zsh|sh|dash|sudo|su|login|polkit.*|networkmanager|nm-.*|ibus.*|fcitx.*|gvfs.*|tracker.*|evolution-.*|at-spi.*|xdg-.*|snapd|packagekitd|apt.*|dpkg|unattended.*|update-.*|leti.*|leadflow.*|journald|udisksd|upowerd|colord|cups.*|avahi.*|bluetoothd|thermald|cron|rsyslogd|accounts-daemon|gsd-.*|mutter.*)$/i;
 
 /** Nombres con los que pueden aparecer los procesos de una app (brave-browser-stable → brave). */
 export function nombresDeProceso(app) {

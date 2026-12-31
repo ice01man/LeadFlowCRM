@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import * as archivos from './archivos.mjs';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
