@@ -319,6 +319,11 @@ async function buscarItem(usuario, c, que) {
   return { item: { origen: x.origen, id: x.id, orgId: x.orgId || null, titulo: x.titulo } };
 }
 
+/** ¿"cerrá X" es algo de la agenda? (si no, puede ser una app: "cerrá Brave") */
+export async function hayEnAgenda(usuario, c, que) {
+  return Boolean((await buscarItem(usuario, c, que)).item);
+}
+
 async function marcarHecha(usuario, c, que) {
   const { item, error } = await buscarItem(usuario, c, que);
   if (error) return error;

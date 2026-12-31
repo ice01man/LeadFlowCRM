@@ -19,6 +19,7 @@ import * as seguimiento from './letiSeguimiento.js';
 import * as recetas from './letiRecetas.js';
 import * as letiClima from './letiClima.js';
 import * as letiGmail from './letiGmail.js';
+import * as letiArchivos from './letiArchivos.js';
 import { REGLA_EXTERNO } from './letiExterno.js';
 
 const MAX_HISTORIAL = 16;          // mensajes anteriores que se le mandan a la PC como contexto
@@ -119,6 +120,7 @@ export const sinCitas = (texto) => String(texto || '').replace(/\s*\[(?:\d+\]\s*
 
 nodo.alResolver(nodo.TIPO_LETI, async (trabajo, respuesta, { fuentes = [] } = {}) => {
   if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
+  if (trabajo.ref?.archivos) return letiArchivos.resultado(trabajo, respuesta);
   if (trabajo.ref?.temas) return seguimiento.resultado(trabajo, respuesta);
   if (trabajo.ref?.propuesta || trabajo.ref?.aprendizaje || trabajo.ref?.reglas) return letiPropuestas.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
@@ -193,6 +195,8 @@ nodo.alFallar(nodo.TIPO_LETI, mensajeFallido);
 
 // Acciones en la PC (música): la respuesta es el texto que devuelve la PC ("Listo, está sonando…").
 nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
+  if (trabajo.ref?.gmail) return letiGmail.resultado(trabajo, respuesta);
+  if (trabajo.ref?.archivos) return letiArchivos.resultado(trabajo, respuesta);
   const id = trabajo.ref?.mensajeId;
   if (!id) return;
   const m = await db.plataforma.letiMensajes.get(id);
@@ -201,7 +205,7 @@ nodo.alResolver(nodo.TIPO_ACCION_PC, async (trabajo, respuesta) => {
   const a = trabajo.ref?.aprender;
   if (a?.usuarioId && a.frase) await recuerdos.aprenderFrase(a.usuarioId, a.frase, a.pedido);
 });
-nodo.alFallar(nodo.TIPO_ACCION_PC, mensajeFallido);
+nodo.alFallar(nodo.TIPO_ACCION_PC, (t, e) => (t.ref?.gmail ? letiGmail.fallo(t, e) : t.ref?.archivos ? letiArchivos.fallo(t, e) : mensajeFallido(t, e)));
 
 /** Mensaje de Leti a completar: el que ya existe (si venía esperando) o uno nuevo. */
 async function mensajeLeti(c, mensajeId, datos) {
@@ -285,6 +289,18 @@ async function enrutar(usuario, c, contenido, mensajes, { biblioteca = 'auto', e
     let texto;
     try { texto = await seguimiento.atender(usuario, c, pedidoSeg); } catch (e) { texto = `No pude hacerlo: ${e.message}`; }
     await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto, estado: 'listo', accion: 'seguimiento' });
+    return;
+  }
+  // Apps y archivos de la PC: "abrí Brave", "cerrá Chrome" (con tu OK), "buscá el archivo …", "leé el archivo 2"
+  if (await letiArchivos.responderPendiente(c, contenido)) return;
+  const crmPrevio = letiCRM.interpretar(contenido);
+  let pedidoArchivo = !musica.interpretar(contenido) && !letiPC.interpretar(contenido) ? letiArchivos.interpretar(contenido) : null;
+  // "cerrá X": si X está en tu agenda es marcarla hecha; si no, es cerrar una app
+  if (pedidoArchivo && crmPrevio && !(pedidoArchivo.tipo === 'cerrar_app' && crmPrevio.tipo === 'hecha' && !(await letiCRM.hayEnAgenda(usuario, c, crmPrevio.que).catch(() => true)))) pedidoArchivo = null;
+  if (pedidoArchivo) {
+    let r;
+    try { r = await letiArchivos.atender(usuario, c, pedidoArchivo); } catch (e) { r = { texto: `No pude: ${e.message}` }; }
+    if (r?.texto) await db.plataforma.letiMensajes.create({ conversacionId: c._id, rol: 'leti', texto: r.texto, estado: 'listo', accion: 'archivos' });
     return;
   }
   // "anotá … el jueves a las 10" es agenda (tiene día u hora); "acordate que …" sin fecha es un recuerdo.

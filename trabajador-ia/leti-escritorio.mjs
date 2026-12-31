@@ -1,7 +1,8 @@
 // Ayudante de escritorio de Leti (LeadFlow · Revoluxia).
 //
 // Corre dentro de la sesión de Ubuntu del usuario (donde están el navegador y el audio) y ejecuta SOLO
-// las acciones de música de una lista cerrada. Lo llama el trabajador por un socket privado en
+// las acciones de una lista cerrada: música, abrir/cerrar apps del menú y buscar/abrir/leer archivos de tu
+// carpeta personal (con las reglas de archivos.mjs). Lo llama el trabajador por un socket privado en
 // /run/user/<uid>/ (solo accesible por ese usuario). No abre puertos ni ejecuta comandos libres.
 //
 // Requisitos: un navegador de la familia Chromium (Chrome, Helium, Brave…; el predeterminado) o Firefox, playerctl (sudo apt install playerctl) y PipeWire (wpctl).
@@ -12,8 +13,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import * as archivos from './archivos.mjs';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 // Techo para el navegador de la música: si se pasa, se frena o se cierra, no se cuelga la PC ni Leti.
 const LIMITES = ['MemoryHigh=1200M', 'MemoryMax=1800M', 'MemorySwapMax=256M', 'CPUQuota=150%'];
 const RUNTIME = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
@@ -261,6 +263,12 @@ async function ejecutar({ accion, url, titulo, valor } = {}) {
     case 'volumen': { const v = await volumen(valor); return v === null ? 'Listo, cambié el volumen.' : `Volumen al ${v}%.`; }
     case 'sonando': return sonando();
     case 'cerrar': return (await cerrarMusica()) ? 'Cerré YouTube Music en la PC.' : 'No había música abierta.';
+    // Apps y archivos (las reglas de qué se puede están en archivos.mjs)
+    case 'abrir_app': return archivos.abrirApp(String(valor || ''));
+    case 'cerrar_app': return archivos.cerrarApp(String(valor || ''));
+    case 'buscar_archivos': return JSON.stringify({ archivos: archivos.buscarArchivos(String(valor || '')) });
+    case 'abrir_archivo': return archivos.abrirArchivo(String(valor || ''));
+    case 'leer_archivo': return JSON.stringify(await archivos.leerArchivo(String(valor || '')));
     default: throw new Error(`Acción no permitida: ${accion}`);
   }
 }
@@ -281,7 +289,8 @@ const servidor = http.createServer((req, res) => {
       const turno = fila.then(() => ejecutar(datos));
       fila = turno.catch(() => null);
       const texto = await turno;
-      log(`${datos.accion}: ${texto}`);
+      // El contenido de los archivos y las búsquedas no va al registro (puede ser privado)
+      log(`${datos.accion}: ${['leer_archivo', 'buscar_archivos'].includes(datos.accion) ? `listo (${String(texto).length} caracteres)` : texto}`);
       responder(200, { texto });
     } catch (e) {
       log(`${datos.accion}: error: ${e.message}`);

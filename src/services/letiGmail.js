@@ -3,6 +3,7 @@
 import { db } from '../store/index.js';
 import * as nodo from './nodoIA.js';
 import { externo, REGLA_EXTERNO, pareceInyeccion } from './letiExterno.js';
+import { recortarPara } from './letiArchivos.js';
 
 const sinAcentos = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const fecha = (iso) => (iso ? new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(iso)) : '');
@@ -31,8 +32,11 @@ export function interpretar(textoOriginal = '') {
   if (!t || t.length > 600) return null;
   let m = RESPONDER.exec(t);
   if (m) {
-    const resto = original.replace(/^[^0-9]*\d{1,2}/, '').replace(/^\s*(?:[:,\-–]|diciendo(?:le)?|que|con)\s*/i, '').trim();
-    return { tipo: 'responder', n: Number(m[1]), indicaciones: resto.slice(0, 600) };
+    const crudo = original.replace(/^[^0-9]*\d{1,2}/, '');
+    const resto = crudo.replace(/^\s*(?:[:,\-–]|diciendo(?:le)?|que|con)\s*/i, '').trim();
+    // "…con los datos del archivo 2" / "…usando el pdf presupuesto": la respuesta usa la info de ese archivo
+    const a = /(?:con|usando|seg[uú]n|en\s+base\s+a|tomando)\s+(?:la\s+info(?:rmaci[oó]n)?\s+|los\s+datos\s+|lo\s+que\s+dice\s+)?(?:del?\s+|el\s+|la\s+)?(?:archivo|documento|pdf|planilla|excel|word)\s+(?:n[uú]mero\s+)?(\d{1,2}|[^:,;\n]+?)(?=\s*(?:[:,;]|$|\s+(?:que|y|para|diciendo)\b))/i.exec(crudo);
+    return { tipo: 'responder', n: Number(m[1]), indicaciones: resto.slice(0, 600), ...(a ? { archivo: a[1].trim() } : {}) };
   }
   if (t.length > 120) return null;
   if ((m = LEER.exec(t))) return { tipo: 'leer', n: Number(m[1]) };
@@ -91,7 +95,15 @@ export async function atender(usuario, c, pedido) {
     await encolarGmail({ accion: 'leer', id: item.id }, { etapa: 'leer', mensajeId: String(msj._id), n: pedido.n });
     return null;
   }
-  await encolarGmail({ accion: 'leer', id: item.id }, { etapa: 'responder_leer', mensajeId: String(msj._id), indicaciones: pedido.indicaciones || '' });
+  let archivo = null;
+  if (pedido.archivo) {
+    const n = /^\d{1,2}$/.test(pedido.archivo) ? Number(pedido.archivo) : 0;
+    const conv = await db.plataforma.letiConversaciones.get(c._id);
+    const itemArchivo = n && conv?.lista?.tipo === 'archivos' ? conv.lista.items[n - 1] : null;
+    if (n && !itemArchivo) { await db.plataforma.letiMensajes.update(msj._id, { estado: 'listo', texto: `No tengo el archivo número ${n} en la última lista. Pedime primero "buscá el archivo …".` }); return null; }
+    archivo = itemArchivo ? { ruta: itemArchivo.ruta } : { nombre: pedido.archivo };
+  }
+  await encolarGmail({ accion: 'leer', id: item.id }, { etapa: 'responder_leer', mensajeId: String(msj._id), indicaciones: pedido.indicaciones || '', ...(archivo ? { archivo } : {}) });
   return null;
 }
 
@@ -115,11 +127,37 @@ export async function resultado(t, respuesta) {
   }
   if (r.etapa === 'responder_leer') {
     if (j.noExiste) return terminar(r.mensajeId, 'Ese mail ya no está (quizás lo borraste).');
-    const mail = { de: j.de, asunto: j.asunto, hilo: j.hilo, mensajeId: j.mensajeId };
+    const mail = { de: j.de, asunto: j.asunto, hilo: j.hilo, mensajeId: j.mensajeId, texto: String(j.texto || '').slice(0, 4000) };
+    if (r.archivo) {
+      // Primero el archivo (la PC lo busca si vino por nombre), después se redacta con esa info
+      const ref = { gmail: true, mensajeId: r.mensajeId, indicaciones: r.indicaciones, mail, sospechoso: pareceInyeccion(j.texto) };
+      if (r.archivo.ruta) await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: { accion: 'leer_archivo', valor: r.archivo.ruta }, ref: { ...ref, etapa: 'responder_archivo' } });
+      else await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: { accion: 'buscar_archivos', valor: r.archivo.nombre }, ref: { ...ref, etapa: 'responder_buscar', nombre: r.archivo.nombre } });
+      return;
+    }
     await nodo.encolar({
       tipo: nodo.TIPO_LETI,
       entrada: { sistema: INSTR_RESPUESTA, mensajes: [{ role: 'user', content: `Indicaciones de Paulo: ${r.indicaciones || '(ninguna: acusá recibo y avanzá)'}\n\nMail al que responde:\nDe: ${j.de}\nAsunto: ${j.asunto}\n${externo(j.texto, `mail de ${j.de}`, 4000)}` }], maxTokens: 400, biblioteca: 'no' },
-      ref: { gmail: true, etapa: 'responder_redactar', mensajeId: r.mensajeId, mail, sospechoso: pareceInyeccion(j.texto) },
+      ref: { gmail: true, etapa: 'responder_redactar', mensajeId: r.mensajeId, mail: { ...mail, texto: '' }, sospechoso: pareceInyeccion(j.texto) },
+    });
+    return;
+  }
+  if (r.etapa === 'responder_buscar') {
+    let lista = [];
+    try { lista = JSON.parse(respuesta).archivos || []; } catch { lista = []; }
+    if (!lista.length) return terminar(r.mensajeId, `No encontré el archivo "${r.nombre}" en tu carpeta personal, así que no armé la respuesta. Buscalo con "buscá el archivo …" y después decime "respondé el mail … con el archivo 2".`);
+    const exacto = lista.find((a) => sinAcentos(a.nombre).replace(/\.[a-z0-9]+$/, '') === sinAcentos(r.nombre)) || lista[0];
+    await nodo.encolar({ tipo: nodo.TIPO_ACCION_PC, entrada: { accion: 'leer_archivo', valor: exacto.ruta }, ref: { ...r, etapa: 'responder_archivo' } });
+    return;
+  }
+  if (r.etapa === 'responder_archivo') {
+    let a = {};
+    try { a = JSON.parse(respuesta); } catch { a = {}; }
+    const datos = recortarPara(a.texto || '', `${r.indicaciones} ${r.mail.asunto} ${r.mail.texto}`, 4500);
+    await nodo.encolar({
+      tipo: nodo.TIPO_LETI,
+      entrada: { sistema: INSTR_RESPUESTA, mensajes: [{ role: 'user', content: `Indicaciones de Paulo: ${r.indicaciones || '(ninguna: acusá recibo y avanzá)'}\nUsá los datos del archivo "${a.nombre}" cuando hagan falta (montos, fechas, condiciones), sin inventar.\n\nMail al que responde:\nDe: ${r.mail.de}\nAsunto: ${r.mail.asunto}\n${externo(r.mail.texto, `mail de ${r.mail.de}`, 2500)}\n\nArchivo ${a.nombre}:\n${externo(datos.texto, `archivo ${a.nombre}`, 5000)}` }], maxTokens: 500, biblioteca: 'no' },
+      ref: { gmail: true, etapa: 'responder_redactar', mensajeId: r.mensajeId, mail: { ...r.mail, texto: '' }, sospechoso: r.sospechoso, archivo: a.nombre },
     });
     return;
   }
@@ -127,12 +165,12 @@ export async function resultado(t, respuesta) {
     const cuerpo = String(respuesta || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^\s*asunto:.*$/im, '').trim();
     if (!cuerpo) return terminar(r.mensajeId, 'No me salió la respuesta. Probá de nuevo con más indicaciones.');
     const asunto = /^re:/i.test(r.mail.asunto) ? r.mail.asunto : `Re: ${r.mail.asunto}`;
-    await encolarGmail({ accion: 'borrador', para: direccionDe(r.mail.de), asunto, cuerpo, hilo: r.mail.hilo, mensajeId: r.mail.mensajeId }, { etapa: 'responder_guardar', mensajeId: r.mensajeId, cuerpo, para: r.mail.de, sospechoso: r.sospechoso });
+    await encolarGmail({ accion: 'borrador', para: direccionDe(r.mail.de), asunto, cuerpo, hilo: r.mail.hilo, mensajeId: r.mail.mensajeId }, { etapa: 'responder_guardar', mensajeId: r.mensajeId, cuerpo, para: r.mail.de, sospechoso: r.sospechoso, archivo: r.archivo || '' });
     return;
   }
   if (r.etapa === 'responder_guardar') {
     const alerta = r.sospechoso ? '\n\n⚠️ El mail original tenía texto que intenta darle órdenes a una IA: revisalo bien antes de mandar.' : '';
-    return terminar(r.mensajeId, `Te dejé un borrador en Gmail para **${nombreDe(r.para)}**:\n\n${r.cuerpo.split('\n').map((l) => `> ${l}`).join('\n')}${alerta}\n\nRevisalo y mandalo vos desde Gmail (yo nunca envío).`);
+    return terminar(r.mensajeId, `Te dejé un borrador en Gmail para **${nombreDe(r.para)}**${r.archivo ? ` (con datos de ${r.archivo})` : ''}:\n\n${r.cuerpo.split('\n').map((l) => `> ${l}`).join('\n')}${alerta}\n\nRevisalo y mandalo vos desde Gmail (yo nunca envío).`);
   }
 }
 
